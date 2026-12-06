@@ -100,14 +100,25 @@ function getOnce(u: URL, headers: Record<string, string>): Promise<{ status: num
   });
 }
 
+/**
+ * Headers allowed on a hop. The Authorization header belongs to the feed's own origin: it is dropped when a
+ * redirect moves the request to another origin, so the supplier's credential never reaches a third host.
+ */
+export function headersForHop(origin: string, target: URL, headers: Record<string, string>): Record<string, string> {
+  if (target.origin === origin) return headers;
+  const { Authorization: _dropped, ...rest } = headers;
+  return rest;
+}
+
 /** Fetches a feed and returns a Response-like object. Never logs headers (they carry credentials). */
 export async function safeFeedFetch(rawUrl: string, init?: RequestInit): Promise<Response> {
   let u = checkFeedUrl(rawUrl);
+  const originalOrigin = u.origin;
   const headers: Record<string, string> = {};
   const auth = (init?.headers as Record<string, string> | undefined)?.Authorization;
   if (auth) headers.Authorization = auth;
   for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
-    const r = await getOnce(u, headers);
+    const r = await getOnce(u, headersForHop(originalOrigin, u, headers));
     if (r.location) {
       u = checkFeedUrl(new URL(r.location, u).toString());
       continue;

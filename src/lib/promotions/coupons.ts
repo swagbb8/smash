@@ -18,6 +18,8 @@ export interface CartForCoupon {
   subtotalCents: number;
   lines: { categoryId?: string; lineCents: number }[];
   isFirstOrder: boolean;
+  /** A guest has no order history we can check, so first-order codes need a signed-in account. */
+  isGuest?: boolean;
 }
 
 export type CouponResult =
@@ -34,6 +36,7 @@ export function applyCoupon(c: Coupon | null, cart: CartForCoupon, now = new Dat
   if (c.startsAt && now < c.startsAt) return { ok: false, reason: "Code is not valid yet" };
   if (c.expiresAt && now > c.expiresAt) return { ok: false, reason: "Code has expired" };
   if (c.maxRedemptions !== undefined && (c.redemptions ?? 0) >= c.maxRedemptions) return { ok: false, reason: "Code has been fully redeemed" };
+  if (c.firstOrderOnly && cart.isGuest) return { ok: false, reason: "Sign in to use this first-order code" };
   if (c.firstOrderOnly && !cart.isFirstOrder) return { ok: false, reason: "Code is for first orders only" };
   if (c.minSubtotalCents && cart.subtotalCents < c.minSubtotalCents) {
     return { ok: false, reason: `Spend at least $${(c.minSubtotalCents / 100).toFixed(2)} to use this code` };

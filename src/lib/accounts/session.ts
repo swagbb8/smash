@@ -10,7 +10,9 @@ const hash = (token: string) => createHash("sha256").update(token).digest("hex")
 /** Creates a session row and sets the cookie. Call only from a server action or route handler. */
 export async function startCustomerSession(db: PrismaClient, customerId: string) {
   const token = randomBytes(32).toString("base64url");
-  const expiresAt = new Date(Date.now() + SESSION_DAYS * 86_400_000);
+  const now = new Date();
+  const expiresAt = new Date(now.getTime() + SESSION_DAYS * 86_400_000);
+  await db.customerSession.deleteMany({ where: { customerId, expiresAt: { lt: now } } }); // expired rows are never reused
   await db.customerSession.create({ data: { tokenHash: hash(token), customerId, expiresAt } });
   (await cookies()).set(CUSTOMER_COOKIE, token, {
     httpOnly: true, sameSite: "lax", secure: process.env.NODE_ENV === "production", path: "/", expires: expiresAt,

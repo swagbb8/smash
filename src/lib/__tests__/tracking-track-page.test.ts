@@ -5,7 +5,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { syncTracking } from "../automation/fulfillment";
 import { shipmentView, customerTimeline, TRACKING_NOT_AVAILABLE } from "../payments/tracking-view";
 import type { SupplierAdapter, SupplierTracking } from "../supplier/types";
-import TrackPage from "@/app/track/page";
+import { TrackedOrderView } from "@/app/track/TrackedOrderView";
+import { lookupOrder } from "@/lib/track/lookup";
 
 const db = new PrismaClient({ datasources: { db: { url: process.env.TEST_DATABASE_URL } } });
 
@@ -65,13 +66,14 @@ function adapterReturning(t: SupplierTracking | null | (() => never)): SupplierA
 }
 
 async function renderTrack(number: string, email: string): Promise<string> {
-  const el = await TrackPage({ searchParams: Promise.resolve({ number, email }) });
-  return renderToStaticMarkup(createElement("div", null, el));
+  const r = await lookupOrder(db, { number, email, ip: null });
+  if (!r.ok) return `lookup ${r.reason}`;
+  return renderToStaticMarkup(createElement("div", null, createElement(TrackedOrderView, { order: r.order })));
 }
 
 describe("tracking is stored from the supplier and shown on /track", () => {
   it("stores the supplier's tracking fields, moves the order to SHIPPED and shows the carrier on /track", async () => {
-    const { order, so } = await seedOrder("SM-TRK-1", "trk@example.com");
+    const { order, so } = await seedOrder("SM-20261207-000001", "trk@example.com");
     const now = new Date("2026-12-06T18:00:00Z");
     const r = await syncTracking(db, new Map([["mock", adapterReturning({ externalOrderId: "EXT-SM-TRK-1", status: "SHIPPED", trackingNumber: "MOCK123456", carrier: "MockPost" })]]), now);
     expect(r).toMatchObject({ checked: 1, updated: 1, errors: [] });
@@ -81,29 +83,29 @@ describe("tracking is stored from the supplier and shown on /track", () => {
     expect(stored.trackingCheckedAt?.toISOString()).toBe(now.toISOString());
     expect((await db.order.findUniqueOrThrow({ where: { id: order.id } })).status).toBe("SHIPPED");
 
-    const html = await renderTrack("SM-TRK-1", "trk@example.com");
+    const html = await renderTrack("SM-20261207-000001", "trk@example.com");
     expect(html).toContain("Shipped");
     expect(html).toContain("MockPost tracking MOCK123456");
   });
 
   it("does not invent a carrier: a tracking number alone is shown with the carrier caveat", async () => {
-    await seedOrder("SM-TRK-2", "nc@example.com");
+    await seedOrder("SM-20261207-000002", "nc@example.com");
     await syncTracking(db, new Map([["mock", adapterReturning({ externalOrderId: "EXT", status: "SHIPPED", trackingNumber: "ZZ1" })]]));
-    const html = await renderTrack("SM-TRK-2", "nc@example.com");
+    const html = await renderTrack("SM-20261207-000002", "nc@example.com");
     expect(html).toContain("Tracking number ZZ1 (carrier not reported yet)");
   });
 
   it("shows 'Tracking not yet available' when the supplier has returned nothing", async () => {
-    await seedOrder("SM-TRK-3", "none@example.com");
+    await seedOrder("SM-20261207-000003", "none@example.com");
     const r = await syncTracking(db, new Map([["mock", adapterReturning(null)]]));
     expect(r.updated).toBe(0);
-    const html = await renderTrack("SM-TRK-3", "none@example.com");
+    const html = await renderTrack("SM-20261207-000003", "none@example.com");
     expect(html).toContain(TRACKING_NOT_AVAILABLE);
     expect(html).not.toContain("tracking MOCK");
   });
 
   it("a supplier whose tracking call throws is reported, and its row is left unchanged", async () => {
-    const { so } = await seedOrder("SM-TRK-4", "err@example.com");
+    const { so } = await seedOrder("SM-20261207-000004", "err@example.com");
     const r = await syncTracking(db, new Map([["mock", adapterReturning(() => { throw new Error("tracking endpoint not verified"); })]]));
     expect(r.errors[0]).toContain("tracking endpoint not verified");
     const row = await db.supplierOrder.findUniqueOrThrow({ where: { id: so.id } });
@@ -111,14 +113,14 @@ describe("tracking is stored from the supplier and shown on /track", () => {
   });
 
   it("does not move a refunded order back to SHIPPED when late tracking arrives", async () => {
-    const { order } = await seedOrder("SM-TRK-5", "late@example.com");
+    const { order } = await seedOrder("SM-20261207-000005", "late@example.com");
     await db.order.update({ where: { id: order.id }, data: { status: "REFUNDED" } });
     await syncTracking(db, new Map([["mock", adapterReturning({ externalOrderId: "EXT", status: "SHIPPED", trackingNumber: "L1", carrier: "C" })]]));
     expect((await db.order.findUniqueOrThrow({ where: { id: order.id } })).status).toBe("REFUNDED");
   });
 
   it("uses PARTIALLY_SHIPPED while another supplier order is still outstanding", async () => {
-    const { order, supplierId } = await seedOrder("SM-TRK-6", "part@example.com");
+    const { order, supplierId } = await seedOrder("SM-20261207-000006", "part@example.com");
     const other = await db.supplier.create({ data: { code: "other", name: "Other" } });
     await db.supplierOrder.create({ data: { orderId: order.id, supplierId: other.id, idempotencyKey: `${order.id}:other`, status: "SUBMITTED", costCents: 100 } });
     void supplierId;

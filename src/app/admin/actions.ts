@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { db } from "@/lib/db";
+import { headers } from "next/headers";
 import { checkPassword, clearAdminCookie, requireAdmin, setAdminCookie } from "@/lib/admin/auth";
 import { getActiveAdapters, getControls, setControls } from "@/lib/runtime";
 import { importFromSupplier } from "@/lib/automation/import";
@@ -13,9 +14,20 @@ import { getStripe, stripeMode } from "@/lib/payments/stripe";
 import { issueRefund, RefundError } from "@/lib/payments/refunds";
 import { mockCatalog } from "@/lib/supplier/mock/catalog";
 import { MockSupplier } from "@/lib/supplier/mock/adapter";
+import { clearFailures, countFailure, lockedUntil } from "@/lib/security/throttle";
+import { clientIp } from "@/lib/security/request";
+
+// Owner sign-in is limited per client IP (or one shared bucket when no trusted IP header exists).
+const adminKey = (ip: string | null) => ip ?? "global";
 
 export async function loginAction(formData: FormData) {
-  if (!checkPassword(String(formData.get("password") ?? ""))) redirect("/admin/login?error=1");
+  const key = adminKey(clientIp(await headers()));
+  if (await lockedUntil(db, "admin-ip", key)) redirect("/admin/login?error=locked");
+  if (!checkPassword(String(formData.get("password") ?? ""))) {
+    await countFailure(db, "admin-ip", key);
+    redirect("/admin/login?error=1");
+  }
+  await clearFailures(db, "admin-ip", key);
   await setAdminCookie();
   redirect("/admin");
 }
@@ -29,14 +41,16 @@ export async function updateControlsAction(formData: FormData) {
   await requireAdmin();
   const bool = (k: string) => formData.get(k) === "on";
   const num = (k: string) => Math.max(0, Math.round(Number(formData.get(k) ?? 0) * 100));
-  await setControls({
+  const next = {
     liveCheckoutEnabled: bool("liveCheckoutEnabled"),
     supplierOrdersEnabled: bool("supplierOrdersEnabled"),
     emergencyShutdown: bool("emergencyShutdown"),
     dailySupplierSpendCapCents: num("dailyCap"),
     perOrderSupplierCapCents: num("perOrderCap"),
-  });
-  await db.auditLog.create({ data: { actor: "owner", action: "controls.update", detail: Object.fromEntries(formData) as object } });
+  };
+  await setControls(next);
+  // Audit the values that were applied, never the raw form (which could carry arbitrary keys).
+  await db.auditLog.create({ data: { actor: "owner", action: "controls.update", detail: next } });
   revalidatePath("/admin/settings");
 }
 

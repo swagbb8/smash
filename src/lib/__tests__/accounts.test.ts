@@ -47,10 +47,11 @@ describe("sign-up and sign-in", () => {
     const again = await signUp(db, { email: "a@example.com", password: "another long passphrase" });
     expect(again).toMatchObject({ ok: false });
   });
-  it("lets a guest who already checked out claim their account and keep order history", async () => {
+  it("never lets sign-up set a password on an existing record (no takeover of a password-less customer)", async () => {
     const guest = await db.customer.create({ data: { email: "g@example.com" } });
-    const r = await signUp(db, { email: "g@example.com", password: "a fine long passphrase" });
-    expect(r).toMatchObject({ ok: true, customerId: guest.id });
+    const r = await signUp(db, { email: "g@example.com", password: "attacker chosen passphrase" });
+    expect(r).toMatchObject({ ok: false });
+    expect((await db.customer.findUniqueOrThrow({ where: { id: guest.id } })).passwordHash).toBeNull();
   });
   it("rejects malformed email addresses", async () => {
     expect(await signUp(db, { email: "not-an-email", password: "a fine long passphrase" })).toMatchObject({ ok: false });

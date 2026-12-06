@@ -41,7 +41,8 @@ import { prepareCheckout, assertCheckoutAllowed } from "../payments/checkout";
 import { createPendingOrder, markOrderPaid } from "../payments/orders";
 import { handleStripeEvent } from "../payments/stripe-events";
 import { refundAction } from "@/app/admin/actions";
-import TrackPage from "@/app/track/page";
+import { TrackedOrderView } from "@/app/track/TrackedOrderView";
+import { lookupOrder } from "@/lib/track/lookup";
 import type { SupplierAdapter } from "../supplier/types";
 import type { ControlState } from "../commerce/controls";
 
@@ -71,8 +72,9 @@ beforeEach(async () => {
 });
 
 async function trackPageText(number: string, email: string): Promise<string> {
-  const el = await TrackPage({ searchParams: Promise.resolve({ number, email }) });
-  return renderToStaticMarkup(createElement("div", null, el)).replace(/<[^>]+>/g, " | ").replace(/(\s*\|\s*)+/g, " | ");
+  const r = await lookupOrder(db, { number, email, ip: null });
+  if (!r.ok) return `lookup ${r.reason}`;
+  return renderToStaticMarkup(createElement("div", null, createElement(TrackedOrderView, { order: r.order }))).replace(/<[^>]+>/g, " | ").replace(/(\s*\|\s*)+/g, " | ");
 }
 
 async function runRefundAction(orderId: string, amount: string, reason: string): Promise<string> {

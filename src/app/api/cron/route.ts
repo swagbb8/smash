@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { runJob, JOB_NAMES } from "@/lib/automation/cycle";
+import { cronAuthorised } from "@/lib/security/cron";
 
 export const maxDuration = 300;
 
@@ -10,14 +11,18 @@ export const maxDuration = 300;
  * "tracking" pulls shipment updates. Default runs everything in order.
  */
 export async function POST(req: Request) {
-  const secret = process.env.CRON_SECRET;
-  if (!secret || req.headers.get("authorization") !== `Bearer ${secret}`) {
+  if (!cronAuthorised(req.headers.get("authorization"), process.env.CRON_SECRET)) {
     return NextResponse.json({ error: "unauthorised" }, { status: 401 });
   }
   const mode = new URL(req.url).searchParams.get("mode") ?? "all";
   const jobs = mode === "all" ? JOB_NAMES : JOB_NAMES.filter((j) => j === mode);
   if (jobs.length === 0) return NextResponse.json({ error: "unknown mode" }, { status: 400 });
   const out = [];
-  for (const j of jobs) out.push(await runJob(j, { discoverBudgetMs: 240_000 }));
+  try {
+    for (const j of jobs) out.push(await runJob(j, { discoverBudgetMs: 240_000 }));
+  } catch (e) {
+    console.error("cron cycle failed:", (e as Error).name);
+    return NextResponse.json({ error: "cycle failed" }, { status: 500 });
+  }
   return NextResponse.json({ ok: true, mode, out });
 }

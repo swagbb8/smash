@@ -63,7 +63,7 @@ export async function markOrderPaid(db: PrismaClient, session: Stripe.Checkout.S
   const email = session.customer_details?.email ?? undefined;
 
   const result = await db.$transaction(async (tx) => {
-    const order = await tx.order.findUniqueOrThrow({ where: { id: found.id }, select: { id: true, status: true, email: true, couponCode: true } });
+    const order = await tx.order.findUniqueOrThrow({ where: { id: found.id }, select: { id: true, status: true, email: true, couponCode: true, totalCents: true } });
     if (order.status === "FAILED") {
       await tx.orderEvent.create({ data: { orderId: order.id, type: "ATTENTION", message: "payment received for a checkout that already expired; review before fulfilling" } });
       return { orderId: order.id, changed: false };
@@ -81,6 +81,11 @@ export async function markOrderPaid(db: PrismaClient, session: Stripe.Checkout.S
     });
     if (!t.changed) return { orderId: order.id, changed: false }; // a concurrent delivery won the race
 
+    // Defence in depth: the session was built from the stored total, so a difference is a bug or tampering.
+    // Flag it for review; never block a payment already taken.
+    if (typeof session.amount_total === "number" && session.amount_total !== order.totalCents) {
+      await tx.orderEvent.create({ data: { orderId: order.id, type: "NOTE", message: `amount paid (${session.amount_total} cents) differs from order total (${order.totalCents} cents); review before fulfilment` } });
+    }
     if (order.couponCode) {
       const { redeemCoupon } = await import("../promotions/service");
       // A limited code that ran out between checkout and payment is recorded, not silently dropped.
