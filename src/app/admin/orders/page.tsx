@@ -25,9 +25,11 @@ export default async function AdminOrders({ searchParams }: { searchParams: Prom
               <td className="py-2">{o.number}<br /><span className="text-xs text-neutral-500">{o.email}</span></td>
               <td>{o.status.replaceAll("_", " ").toLowerCase()}</td>
               <td>{money(o.totalCents)}</td>
-              <td className="text-xs">{o.supplierOrders.map((s) => `${s.supplier.code}: ${s.status.toLowerCase()}${s.trackingNumber ? ` (${s.trackingNumber})` : ""}`).join("; ") || "—"}</td>
+              <td className="text-xs">
+                {o.supplierOrders.map((s) => `${s.supplier.code}: ${s.status.toLowerCase()}${s.trackingNumber ? ` (${s.trackingNumber})` : ""}${s.flaggedAt ? " NEEDS ATTENTION" : ""}`).join("; ") || "—"}
+              </td>
               <td>
-                {o.status === "PAID" || o.status === "ON_HOLD" ? (
+                {o.status === "PAID" || o.status === "ON_HOLD" || o.supplierOrders.some((s) => s.flaggedAt) ? (
                   <form action={submitOrderAction}>
                     <input type="hidden" name="orderId" value={o.id} />
                     <button className="underline">Submit to supplier</button>

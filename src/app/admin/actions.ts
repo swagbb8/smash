@@ -9,6 +9,7 @@ import { importFromSupplier } from "@/lib/automation/import";
 import { syncSupplierInventory } from "@/lib/automation/sync";
 import { submitOrderToSuppliers, syncTracking } from "@/lib/automation/fulfillment";
 import { getStripe, stripeMode } from "@/lib/payments/stripe";
+import { issueRefund, RefundError } from "@/lib/payments/refunds";
 import { mockCatalog } from "@/lib/supplier/mock/catalog";
 import { MockSupplier } from "@/lib/supplier/mock/adapter";
 
@@ -85,30 +86,31 @@ export async function submitOrderAction(formData: FormData) {
   await requireAdmin();
   const orderId = String(formData.get("orderId"));
   const [controls, adapters] = await Promise.all([getControls(), getActiveAdapters()]);
-  const results = await submitOrderToSuppliers(db, orderId, adapters, controls);
+  // Owner-initiated: bypasses backoff and clears a flag on a failed supplier row.
+  const results = await submitOrderToSuppliers(db, orderId, adapters, controls, { manual: true });
   revalidatePath("/admin/orders");
   const summary = results.map((r) => `${r.supplierCode}:${r.outcome}${r.reason ? ` (${r.reason})` : ""}`).join(", ");
   redirect(`/admin/orders?msg=${encodeURIComponent(summary)}`);
 }
 
 /**
- * Issues a refund. Test mode calls Stripe's refund API; the order and refund rows are only
- * updated after Stripe accepts the refund.
+ * Partial or full refund, owner-initiated. Refused for live keys, unshipped orders, missing payment
+ * intents, and any amount that would take the total refunded above what the customer paid.
+ * Outcome is shown on the refunds page; the order status follows Stripe's answer.
  */
 export async function refundAction(formData: FormData) {
   await requireAdmin();
   const orderId = String(formData.get("orderId"));
-  const amount = Math.round(Number(formData.get("amount")) * 100);
+  const amountCents = Math.round(Number(formData.get("amount")) * 100);
   const reason = String(formData.get("reason") ?? "").slice(0, 200);
-  const order = await db.order.findUniqueOrThrow({ where: { id: orderId } });
-  if (!order.stripePaymentIntent) throw new Error("order has no payment intent to refund");
-  if (amount <= 0 || order.refundedCents + amount > order.totalCents) throw new Error("invalid refund amount");
-  const r = await getStripe().refunds.create({ payment_intent: order.stripePaymentIntent, amount, reason: "requested_by_customer" });
-  await db.$transaction([
-    db.refund.create({ data: { orderId, amountCents: amount, stripeRefundId: r.id, reason } }),
-    db.order.update({ where: { id: orderId }, data: { refundedCents: { increment: amount }, status: order.refundedCents + amount >= order.totalCents ? "REFUNDED" : order.status } }),
-    db.orderEvent.create({ data: { orderId, type: "REFUND", message: `refunded ${amount} cents: ${reason}` } }),
-  ]);
+  let msg: string;
+  try {
+    const r = await issueRefund(db, { orderId, amountCents, reason, mode: stripeMode(), gateway: () => getStripe() });
+    msg = `refund recorded; order is now ${r.orderStatus.replace(/_/g, " ").toLowerCase()}, $${(r.remainingCents / 100).toFixed(2)} still refundable`;
+  } catch (e) {
+    if (!(e instanceof RefundError)) throw e;
+    msg = e.message;
+  }
   revalidatePath("/admin/refunds");
-  redirect("/admin/refunds");
+  redirect(`/admin/refunds?msg=${encodeURIComponent(msg)}`);
 }
