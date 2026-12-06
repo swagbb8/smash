@@ -60,12 +60,21 @@ export function dedupeKey(title: string, brand?: string): string {
   return `${b}|${uniq.join(" ")}`;
 }
 
-/** Jaccard similarity on token sets, for near-duplicate detection between supplier listings. */
+// Size tokens: "12oz", "500ml", "2lb", "2pack", and apparel sizes XS to XXXL.
+const SIZE_TOKEN = /^(\d+(oz|ml|g|kg|lb|lbs|cm|mm|in|inch|pcs|pack)|xxs|xs|s|m|l|xl|xxl|xxxl)$/;
+
+/**
+ * Jaccard similarity on token sets, for near-duplicate detection between supplier listings.
+ * Size is a hard gate: titles whose size tokens differ (including a size on one side only) score 0.
+ * A 12oz mug and a 16oz mug share 3 of 5 tokens (0.6), so a plain Jaccard score would merge them.
+ */
 export function titleSimilarity(a: string, b: string): number {
   // "12 oz" and "12oz" must tokenise identically, so join number+unit pairs first.
   const norm = (s: string) => s.toLowerCase().replace(/(\d+)\s+(oz|ml|g|kg|lb|lbs|cm|mm|in|inch|pcs|pack)\b/g, "$1$2");
   const tok = (s: string) => new Set(norm(s).replace(/[^a-z0-9 ]+/g, " ").split(/\s+/).filter((w) => w && !STOP.has(w)));
   const A = tok(a), B = tok(b);
+  const sizesOf = (set: Set<string>) => [...set].filter((w) => SIZE_TOKEN.test(w)).sort().join(",");
+  if (sizesOf(A) !== sizesOf(B)) return 0;
   if (A.size === 0 && B.size === 0) return 1;
   let inter = 0;
   for (const w of A) if (B.has(w)) inter++;
