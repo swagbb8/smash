@@ -2,9 +2,24 @@ import Link from "next/link";
 import { db } from "@/lib/db";
 import { money } from "@/lib/format";
 import { currentCustomer } from "@/lib/accounts/session";
-import { signUpAction, signInAction, signOutAction } from "./actions";
+import { listSubscriptions } from "@/lib/subscriptions/service";
+import { readVisitorId } from "@/lib/visitor";
+import { sellableProductWhere } from "@/lib/storefront/visibility";
+import { signUpAction, signInAction, signOutAction, changeSubscriptionAction } from "./actions";
 
-export default async function AccountPage({ searchParams }: { searchParams: Promise<{ error?: string }> }) {
+const STATUS_LABEL: Record<string, string> = { ACTIVE: "Active", PAUSED: "Paused", CANCELLED: "Cancelled" };
+
+function SubscriptionButton({ subscriptionId, next, label, danger }: { subscriptionId: string; next: "ACTIVE" | "PAUSED" | "CANCELLED"; label: string; danger?: boolean }) {
+  return (
+    <form action={changeSubscriptionAction}>
+      <input type="hidden" name="subscriptionId" value={subscriptionId} />
+      <input type="hidden" name="next" value={next} />
+      <button className={`rounded border px-3 py-1 text-sm ${danger ? "border-red-300 text-red-700" : ""}`}>{label}</button>
+    </form>
+  );
+}
+
+export default async function AccountPage({ searchParams }: { searchParams: Promise<{ error?: string; subError?: string; subscribed?: string }> }) {
   const sp = await searchParams;
   const customer = await currentCustomer(db);
   if (!customer) {
@@ -28,21 +43,53 @@ export default async function AccountPage({ searchParams }: { searchParams: Prom
       </div>
     );
   }
-  const orders = await db.order.findMany({
-    where: { customerId: customer.id, status: { not: "PENDING_PAYMENT" } },
-    orderBy: { createdAt: "desc" },
-    take: 50,
-    select: { id: true, number: true, status: true, totalCents: true, createdAt: true },
-  });
+  const [orders, subscriptions, visitorId] = await Promise.all([
+    db.order.findMany({
+      where: { customerId: customer.id, status: { not: "PENDING_PAYMENT" } },
+      orderBy: { createdAt: "desc" },
+      take: 50,
+      select: { id: true, number: true, status: true, totalCents: true, createdAt: true },
+    }),
+    listSubscriptions(db, customer.id),
+    readVisitorId(),
+  ]);
+  const savedCount = visitorId
+    ? await db.wishlistItem.count({ where: { visitorId, product: sellableProductWhere() } })
+    : 0;
   return (
     <div className="space-y-8">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold">Hello{customer.name ? `, ${customer.name}` : ""}</h1>
           <p className="text-sm text-neutral-500">{customer.email}</p>
+          <p className="mt-1 text-sm"><Link className="underline" href="/wishlist">{savedCount} saved {savedCount === 1 ? "item" : "items"} on your wishlist</Link></p>
         </div>
         <form action={signOutAction}><button className="text-sm underline">Sign out</button></form>
       </div>
+      <section className="space-y-3">
+        <h2 className="font-semibold">Subscriptions</h2>
+        <p className="text-xs text-neutral-500">Renewals are not charged yet. Live subscription billing needs the store owner&apos;s approval.</p>
+        {sp.subscribed ? <p className="rounded bg-green-50 p-3 text-sm text-green-800">Subscription saved.</p> : null}
+        {sp.subError ? <p className="rounded bg-red-50 p-3 text-sm text-red-700">{sp.subError}</p> : null}
+        {subscriptions.length === 0 ? <p className="text-sm text-neutral-500">No subscriptions yet. You can subscribe from any product page.</p> : (
+          <ul className="space-y-3">
+            {subscriptions.map((s) => (
+              <li key={s.id} className="flex flex-wrap items-start justify-between gap-3 rounded-xl border p-4 text-sm">
+                <div className="space-y-1">
+                  <p className="font-semibold">{s.variant.product.title} <span className="font-normal text-neutral-500">({s.variant.optionLabel})</span></p>
+                  <p className="text-neutral-600">Every {s.interval} days · {money(s.priceCents)} per cycle · {STATUS_LABEL[s.status] ?? s.status}</p>
+                  {s.status === "ACTIVE" ? <p className="text-xs text-neutral-500">Next cycle: {s.nextRunAt.toLocaleDateString("en-US")}</p> : null}
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {s.status === "ACTIVE" ? <SubscriptionButton subscriptionId={s.id} next="PAUSED" label="Pause" /> : null}
+                  {s.status === "PAUSED" ? <SubscriptionButton subscriptionId={s.id} next="ACTIVE" label="Resume" /> : null}
+                  {s.status !== "CANCELLED" ? <SubscriptionButton subscriptionId={s.id} next="CANCELLED" label="Cancel subscription" danger /> : null}
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
       <section>
         <h2 className="mb-3 font-semibold">Your orders</h2>
         {orders.length === 0 ? <p className="text-neutral-500">No orders yet. <Link className="underline" href="/shop">Start shopping</Link>.</p> : (

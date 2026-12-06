@@ -116,6 +116,7 @@ model Variant {
   orderItems  OrderItem[]
   cartItems   CartItem[]
   listingVariants SupplierVariant[]
+  subscriptions Subscription[]
 
   @@index([productId])
 }
@@ -160,6 +161,7 @@ model Customer {
   createdAt    DateTime @default(now())
   orders       Order[]
   sessions     CustomerSession[]
+  subscriptions Subscription[]
 }
 
 model Coupon {
@@ -225,7 +227,8 @@ model Review {
   body         String   @default("")
   authorName   String
   verified     Boolean  @default(true)
-  published    Boolean  @default(true)
+  published    Boolean  @default(true) // false = hidden by the owner; excluded from every average and list
+  hiddenAt     DateTime? // set when the owner hides the review; cleared when it is shown again
   createdAt    DateTime @default(now())
   @@index([productId, published])
 }
@@ -342,4 +345,43 @@ model WebhookEvent {
   receivedAt  DateTime  @default(now())
   processedAt DateTime?
   @@unique([source, messageId])
+}
+
+// Subscribe-and-save. Creating a subscription records consent; it never charges a card.
+// Live charging stays blocked until the owner approves it (see src/lib/subscriptions/charges.ts).
+model Subscription {
+  id                String    @id @default(cuid())
+  customerId        String
+  customer          Customer  @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  variantId         String
+  variant           Variant   @relation(fields: [variantId], references: [id])
+  interval          Int       // 30 | 60 | 90 days
+  status            String    @default("ACTIVE") // ACTIVE | PAUSED | CANCELLED
+  priceCents        Int       // subscriber price per cycle, fixed at sign-up
+  nextRunAt         DateTime
+  testMode          Boolean   @default(false) // true: a due cycle creates a PENDING test-mode order record; never charged
+  consentVersion    String    // SUBSCRIPTION_CONSENT_VERSION the customer accepted
+  consentText       String    // exact wording the customer accepted
+  consentAcceptedAt DateTime
+  pausedAt          DateTime?
+  cancelledAt       DateTime?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+  runs              SubscriptionRun[]
+
+  @@index([customerId])
+  @@index([status, nextRunAt])
+}
+
+// One row per due cycle. The unique key means repeated runs record each due cycle once.
+model SubscriptionRun {
+  id             String       @id @default(cuid())
+  subscriptionId String
+  subscription   Subscription @relation(fields: [subscriptionId], references: [id], onDelete: Cascade)
+  dueAt          DateTime
+  outcome        String       // RECORDED_NOT_CHARGED | TEST_ORDER_PENDING
+  orderId        String?      // PENDING test-mode renewal order, when one was created
+  createdAt      DateTime     @default(now())
+
+  @@unique([subscriptionId, dueAt])
 }
