@@ -99,9 +99,15 @@ model Product {
   reviews     Review[]
   trendScore  Float    @default(0)
   discountPercent Int   @default(0)
+  // Generated column (title, brand, description), maintained by Postgres. Defined in migration
+  // 20261207100000_fulltext_search. Read and matched only via raw SQL in storefront/search.ts.
+  // Known Prisma limit: migrate diff also proposes "ALTER COLUMN searchVector DROP DEFAULT", which Postgres
+  // rejects for generated columns. Do not apply it; write future migrations by hand.
+  searchVector Unsupported("tsvector")?
 
   @@index([categoryId, published])
   @@index([trendScore])
+  @@index([searchVector(ops: raw("tsvector_ops"))], type: Gin)
 }
 
 model Variant {
