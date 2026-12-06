@@ -66,10 +66,13 @@ Baseline: `integration` @ d171f78. Each worker has its own worktree under /home/
 | Automation: JobRun leases, retries/backoff, persistent scheduler, discovery cursor, admin automation page | feat/automation | smash_w8 | 20261207160000_ | running |
 | Testing: mobile/desktop regression, abuse tests, HTTP benchmark, coverage, bug fixes | feat/testing | smash_w9 | none | running |
 | Deployment: hosting cost plan, netlify.toml + scheduled functions, health, logging, backups, setup wizard | feat/deploy | smash_w10 | 20261207170000_ | running |
+| Compliance: taxonomy seeding, supplier category mapping, ingestible gate wired into import, openFDA + CPSC recall job, department pages, never-list | feat/compliance | smash_w11 | 20261207180000_ | running |
+| Notifications: transactional outbox, dev-outbox provider (Resend/Postmark ready), templates, delivery job, password reset | feat/notifications | smash_w12 | 20261207190000_ | running |
+| Returns/support/shipping/tax: weight + freight shipping at checkout, tax modes (off/Stripe Tax/table), returns, support inbox, cancellation requests | feat/returns | smash_w13 | 20261207200000_ | running |
 
-All ten workers launched. Workers are LLM-bound rather than CPU-bound (load ~1 with six running), so the four queued workers were started early; 6 GB swap covers concurrent builds.
+Thirteen workers launched (three added at 15:38 for unowned gaps: ingestible checks were not wired into import, shipping/tax were not wired into checkout, no notifications existed). Workers are LLM-bound rather than CPU-bound (load ~1 with six running), so the four queued workers were started early; 6 GB swap covers concurrent builds.
 
-Merge order planned: security, payments, automation, bi, customer, suppliers, catalog, deploy, testing, design (adjusted to whichever finishes first; known overlap: cycle.ts/worker.ts touched by automation, bi and customer). After each merge run `scripts/verify-all.sh` (migrations, typecheck, all tests, build, seed, every browser test in e2e/).
+Merge order planned: security, payments, automation, bi, customer, suppliers, catalog, deploy, testing, design (adjusted to whichever finishes first). Known overlaps the lead resolves: cycle.ts/worker.ts (automation, bi, customer, compliance, notifications); payments/orders.ts and fulfillment.ts (payments, notifications); payments/checkout.ts (payments, returns); import.ts (automation, compliance). After each merge run `scripts/verify-all.sh` (migrations, typecheck, all tests, build, seed, every browser test in e2e/).
 
 Environment: 2 CPUs, 8 GB RAM + 6 GB swap, Postgres max_connections 250.
 
