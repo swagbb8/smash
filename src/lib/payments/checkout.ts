@@ -4,6 +4,7 @@ import { brand } from "@/config/brand";
 import { canAcceptCheckout, type ControlState } from "../commerce/controls";
 import { stripeMode } from "./stripe";
 import { sellableVariantWhere } from "../storefront/visibility";
+import { CustomerFacingError } from "../errors";
 
 export interface CheckoutLine { variantId: string; quantity: number }
 
@@ -17,8 +18,8 @@ export interface PreparedCheckout {
 }
 
 /** Prices come from the database only. The browser never supplies a price. */
-export async function prepareCheckout(db: PrismaClient, lines: CheckoutLine[], opts: { couponCode?: string; isFirstOrder?: boolean } = {}): Promise<PreparedCheckout> {
-  if (lines.length === 0) throw new Error("cart is empty");
+export async function prepareCheckout(db: PrismaClient, lines: CheckoutLine[], opts: { couponCode?: string; isFirstOrder?: boolean; isGuest?: boolean } = {}): Promise<PreparedCheckout> {
+  if (lines.length === 0) throw new CustomerFacingError("Your cart is empty");
   const variants = await db.variant.findMany({
     where: { id: { in: lines.map((l) => l.variantId) }, ...sellableVariantWhere() },
     include: { product: true },
@@ -27,9 +28,10 @@ export async function prepareCheckout(db: PrismaClient, lines: CheckoutLine[], o
   let subtotal = 0;
   const categoryOf = new Map<string, string>();
   for (const l of lines) {
+    // Customer messages name no ids; the variant id is not needed to fix the cart.
     const v = variants.find((x) => x.id === l.variantId);
-    if (!v) throw new Error(`item unavailable: ${l.variantId}`);
-    if (!Number.isInteger(l.quantity) || l.quantity < 1 || l.quantity > 20) throw new Error("invalid quantity");
+    if (!v) throw new CustomerFacingError("Item unavailable. Refresh your cart and try again.");
+    if (!Number.isInteger(l.quantity) || l.quantity < 1 || l.quantity > 20) throw new CustomerFacingError("Choose a quantity from 1 to 20 (invalid quantity).");
     subtotal += v.priceCents * l.quantity;
     if (v.product.categoryId) categoryOf.set(v.id, v.product.categoryId);
     out.push({
@@ -50,6 +52,7 @@ export async function prepareCheckout(db: PrismaClient, lines: CheckoutLine[], o
     const q = await quoteCoupon(db, opts.couponCode, {
       subtotalCents: subtotal,
       isFirstOrder: opts.isFirstOrder ?? false,
+      isGuest: opts.isGuest ?? false,
       lines: out.map((l) => ({ categoryId: categoryOf.get(l.variantId), lineCents: l.unitPriceCents * l.quantity })),
     });
     discount = q.discountCents;

@@ -62,6 +62,10 @@ export async function markOrderPaid(db: PrismaClient, session: Stripe.Checkout.S
     },
   });
   await db.orderEvent.create({ data: { orderId: order.id, type: "PAID", message: "payment confirmed by Stripe webhook" } });
+  // Defence in depth: the session was built from the same stored total, so a difference is a bug or tampering. Flag it; never block a payment already taken.
+  if (typeof session.amount_total === "number" && session.amount_total !== order.totalCents) {
+    await db.orderEvent.create({ data: { orderId: order.id, type: "NOTE", message: `amount paid (${session.amount_total} cents) differs from order total (${order.totalCents} cents); review before fulfilment` } });
+  }
   if (res.count === 1 && order.couponCode) {
     const { redeemCoupon } = await import("../promotions/service");
     // A limited code that ran out between checkout and payment is recorded, not silently dropped.

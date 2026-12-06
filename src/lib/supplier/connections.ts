@@ -153,6 +153,20 @@ export async function runImport(db: PrismaClient, code: string, fetchImpl?: type
   return report;
 }
 
+/**
+ * Non-secret values shown back to the owner. A URL's query string often carries a private token, so only the
+ * origin and path are shown when there is one. Other values are shown as stored.
+ */
+export function displayPreview(value: string | undefined): string | undefined {
+  if (!value) return value;
+  try {
+    const u = new URL(value);
+    return u.search ? `${u.origin}${u.pathname}?••••` : value;
+  } catch {
+    return value;
+  }
+}
+
 export async function connectionViews(db: PrismaClient): Promise<ConnectionView[]> {
   const { SUPPLIER_DEFINITIONS } = await import("./definitions");
   const rows = await db.supplier.findMany();
@@ -170,7 +184,7 @@ export async function connectionViews(db: PrismaClient): Promise<ConnectionView[
       notes: def.notes,
       credentials: def.credentials.map((f) => ({
         key: f.key, label: f.label, help: f.help, secret: f.secret,
-        saved: !!bundle[f.key], preview: f.secret ? masked[f.key] : bundle[f.key],
+        saved: !!bundle[f.key], preview: f.secret ? masked[f.key] : displayPreview(bundle[f.key]),
       })),
       connectionStatus: def.kind === "MOCK" ? "CONNECTED" : row?.connectionStatus ?? "NOT_CONFIGURED",
       enabled: row?.enabled ?? def.kind === "MOCK",

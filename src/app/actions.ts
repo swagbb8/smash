@@ -43,8 +43,9 @@ export async function submitReviewAction(formData: FormData) {
   const reviewed = await db.review.findMany({ where: { orderItemId: { in: candidates.map((c) => c.id) } }, select: { orderItemId: true } });
   const line = candidates.find((c) => !reviewed.some((r) => r.orderItemId === c.id));
   if (!line) throw new Error("Only verified purchasers can review this product");
+  // The public byline never shows any part of the buyer's email address.
   await db.review.create({
-    data: { productId, orderItemId: line.id, rating, title, body, authorName: email.split("@")[0], verified: true },
+    data: { productId, orderItemId: line.id, rating, title, body, authorName: "Verified buyer", verified: true },
   });
   const slug = String(formData.get("slug") ?? "");
   revalidatePath(`/product/${slug}`);

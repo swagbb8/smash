@@ -3,17 +3,30 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { db } from "@/lib/db";
+import { headers } from "next/headers";
 import { checkPassword, clearAdminCookie, requireAdmin, setAdminCookie } from "@/lib/admin/auth";
 import { getActiveAdapters, getControls, setControls } from "@/lib/runtime";
 import { importFromSupplier } from "@/lib/automation/import";
 import { syncSupplierInventory } from "@/lib/automation/sync";
 import { submitOrderToSuppliers, syncTracking } from "@/lib/automation/fulfillment";
 import { getStripe, stripeMode } from "@/lib/payments/stripe";
+import { refundAmountProblem, releaseRefund, reserveRefund } from "@/lib/payments/refunds";
 import { mockCatalog } from "@/lib/supplier/mock/catalog";
 import { MockSupplier } from "@/lib/supplier/mock/adapter";
+import { clearFailures, countFailure, lockedUntil } from "@/lib/security/throttle";
+import { clientIp } from "@/lib/security/request";
+
+// Owner sign-in is limited per client IP (or one shared bucket when no trusted IP header exists).
+const adminKey = (ip: string | null) => ip ?? "global";
 
 export async function loginAction(formData: FormData) {
-  if (!checkPassword(String(formData.get("password") ?? ""))) redirect("/admin/login?error=1");
+  const key = adminKey(clientIp(await headers()));
+  if (await lockedUntil(db, "admin-ip", key)) redirect("/admin/login?error=locked");
+  if (!checkPassword(String(formData.get("password") ?? ""))) {
+    await countFailure(db, "admin-ip", key);
+    redirect("/admin/login?error=1");
+  }
+  await clearFailures(db, "admin-ip", key);
   await setAdminCookie();
   redirect("/admin");
 }
@@ -27,14 +40,16 @@ export async function updateControlsAction(formData: FormData) {
   await requireAdmin();
   const bool = (k: string) => formData.get(k) === "on";
   const num = (k: string) => Math.max(0, Math.round(Number(formData.get(k) ?? 0) * 100));
-  await setControls({
+  const next = {
     liveCheckoutEnabled: bool("liveCheckoutEnabled"),
     supplierOrdersEnabled: bool("supplierOrdersEnabled"),
     emergencyShutdown: bool("emergencyShutdown"),
     dailySupplierSpendCapCents: num("dailyCap"),
     perOrderSupplierCapCents: num("perOrderCap"),
-  });
-  await db.auditLog.create({ data: { actor: "owner", action: "controls.update", detail: Object.fromEntries(formData) as object } });
+  };
+  await setControls(next);
+  // Audit the values that were applied, never the raw form (which could carry arbitrary keys).
+  await db.auditLog.create({ data: { actor: "owner", action: "controls.update", detail: next } });
   revalidatePath("/admin/settings");
 }
 
@@ -100,13 +115,26 @@ export async function refundAction(formData: FormData) {
   const orderId = String(formData.get("orderId"));
   const amount = Math.round(Number(formData.get("amount")) * 100);
   const reason = String(formData.get("reason") ?? "").slice(0, 200);
+  const problem = refundAmountProblem(amount);
+  if (problem) throw new Error(problem);
   const order = await db.order.findUniqueOrThrow({ where: { id: orderId } });
   if (!order.stripePaymentIntent) throw new Error("order has no payment intent to refund");
-  if (amount <= 0 || order.refundedCents + amount > order.totalCents) throw new Error("invalid refund amount");
-  const r = await getStripe().refunds.create({ payment_intent: order.stripePaymentIntent, amount, reason: "requested_by_customer" });
+  // A live key moves real money, so it is used only after the owner has authorised live payments.
+  const controls = await getControls();
+  const stripe = getStripe({ allowLive: controls.liveCheckoutEnabled });
+  // Reserve first (conditional on the amount still being refundable), so concurrent refunds cannot overshoot.
+  const reserved = await reserveRefund(db, orderId, amount);
+  if (!reserved) throw new Error("invalid refund amount");
+  let r: { id: string };
+  try {
+    r = await stripe.refunds.create({ payment_intent: order.stripePaymentIntent, amount, reason: "requested_by_customer" });
+  } catch (e) {
+    await releaseRefund(db, orderId, amount);
+    throw e;
+  }
   await db.$transaction([
     db.refund.create({ data: { orderId, amountCents: amount, stripeRefundId: r.id, reason } }),
-    db.order.update({ where: { id: orderId }, data: { refundedCents: { increment: amount }, status: order.refundedCents + amount >= order.totalCents ? "REFUNDED" : order.status } }),
+    db.order.update({ where: { id: orderId }, data: { status: reserved.refundedCents >= reserved.totalCents ? "REFUNDED" : order.status } }),
     db.orderEvent.create({ data: { orderId, type: "REFUND", message: `refunded ${amount} cents: ${reason}` } }),
   ]);
   revalidatePath("/admin/refunds");

@@ -1,5 +1,6 @@
 import type { PrismaClient } from "@prisma/client";
 import { applyCoupon, normaliseCode, type Coupon } from "./coupons";
+import { CustomerFacingError } from "../errors";
 
 export async function loadCoupon(db: PrismaClient, rawCode: string): Promise<Coupon | null> {
   const row = await db.coupon.findUnique({ where: { code: normaliseCode(rawCode) } });
@@ -23,11 +24,11 @@ export async function loadCoupon(db: PrismaClient, rawCode: string): Promise<Cou
 export async function quoteCoupon(
   db: PrismaClient,
   rawCode: string,
-  cart: { subtotalCents: number; lines: { categoryId?: string; lineCents: number }[]; isFirstOrder: boolean },
+  cart: { subtotalCents: number; lines: { categoryId?: string; lineCents: number }[]; isFirstOrder: boolean; isGuest?: boolean },
 ): Promise<{ code: string; discountCents: number }> {
   const coupon = await loadCoupon(db, rawCode);
   const r = applyCoupon(coupon, cart);
-  if (!r.ok) throw new Error(r.reason);
+  if (!r.ok) throw new CustomerFacingError(r.reason);
   return { code: coupon!.code, discountCents: r.discountCents };
 }
 

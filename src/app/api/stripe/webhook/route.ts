@@ -13,8 +13,9 @@ export async function POST(req: Request) {
   let event: Stripe.Event;
   try {
     event = verifyWebhook(raw, sig);
-  } catch (e) {
-    return NextResponse.json({ error: `invalid signature: ${(e as Error).message}` }, { status: 400 });
+  } catch {
+    // The signature library's wording is not returned: it can name the expected secret format.
+    return NextResponse.json({ error: "invalid signature" }, { status: 400 });
   }
   // Record every event for audit and idempotency.
   await db.auditLog.create({ data: { actor: "stripe", action: event.type, detail: { id: event.id } } });

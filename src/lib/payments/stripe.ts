@@ -9,15 +9,19 @@ export function stripeMode(key = process.env.STRIPE_SECRET_KEY): StripeMode {
   return "none";
 }
 
-let client: Stripe | null = null;
+let client: { key: string; stripe: Stripe } | null = null;
 
-/** Returns a Stripe client, or throws a clear configuration error. Never silently falls back to live. */
-export function getStripe(): Stripe {
-  const key = process.env.STRIPE_SECRET_KEY;
+/**
+ * Returns a Stripe client, or throws a clear configuration error. A live key is refused unless the caller
+ * passes allowLive, which must be set only from ControlSettings.liveCheckoutEnabled. Test keys are always allowed.
+ */
+export function getStripe(opts: { allowLive?: boolean } = {}): Stripe {
+  const key = process.env.STRIPE_SECRET_KEY ?? "";
   const mode = stripeMode(key);
   if (mode === "none") throw new Error("Stripe not configured: set STRIPE_SECRET_KEY to a test key (sk_test_...)");
-  if (!client) client = new Stripe(key!);
-  return client;
+  if (mode === "live" && !opts.allowLive) throw new Error("Live Stripe key refused: live payments are not authorised by the owner");
+  if (!client || client.key !== key) client = { key, stripe: new Stripe(key) };
+  return client.stripe;
 }
 
 export function verifyWebhook(rawBody: string, signature: string, secret = process.env.STRIPE_WEBHOOK_SECRET ?? ""): Stripe.Event {

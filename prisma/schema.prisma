@@ -343,3 +343,26 @@ model WebhookEvent {
   processedAt DateTime?
   @@unique([source, messageId])
 }
+
+// Login and lookup throttling. Keys are SHA-256 digests of normalised emails or client IPs; raw values are never stored.
+model AuthThrottle {
+  id          String    @id @default(cuid())
+  scope       String    // customer-email | customer-ip | signup-ip | admin-ip | track-ip
+  key         String
+  failures    Int       @default(0)
+  windowStart DateTime  @default(now())
+  lockedUntil DateTime?
+  updatedAt   DateTime  @updatedAt
+
+  @@unique([scope, key])
+}
+
+// Owner (admin) sessions. The cookie holds a random token; only its SHA-256 hash is stored, so logout and expiry are enforced server-side.
+model AdminSession {
+  id        String   @id @default(cuid())
+  tokenHash String   @unique
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  @@index([expiresAt])
+}
