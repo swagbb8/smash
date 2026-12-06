@@ -65,6 +65,14 @@ Baseline: `integration` @ d171f78. Each worker has its own worktree under /home/
 
 Queued (start when a slot frees): supplier integrations and research (W1), background automation hardening and scheduling (W7), continuous testing and performance (W9), deployment and setup wizard (W10).
 
-Merge order planned: security, payments, bi, customer, catalog, design. After each merge: prisma migrate deploy, full vitest run, typecheck, build, both browser tests.
+Merge order planned: security, payments, bi, customer, catalog, design. After each merge run `scripts/verify-all.sh` (migrations, typecheck, all tests, build, seed, every browser test in e2e/).
+
+Concurrency limit: this environment has 2 CPUs and 8 GB RAM. Six concurrent workers is the ceiling; more would risk out-of-memory kills of the shared PostgreSQL. Queued workers start as slots free.
+
+## Resuming in a new session
+1. `service postgresql start` (the container does not keep it running). max_connections is set to 250 via ALTER SYSTEM and persists.
+2. Swap (/swapfile, 6 GB) does not survive a restart: `swapon /swapfile` (recreate with fallocate + mkswap if missing).
+3. `git worktree list` shows worker branches; unmerged work lives on feat/* branches.
+4. Read this file, then `git log --oneline integration` to see what has merged.
 
 Deferred by owner: SMASH Drink Lab.
