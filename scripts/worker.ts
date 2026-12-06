@@ -9,6 +9,7 @@ const SCHEDULE: Record<JobName, number> = {
   fulfil: 2 * 60_000,
   sync: 15 * 60_000,
   tracking: 30 * 60_000,
+  retry: 2 * 60_000,
   discover: 6 * 60 * 60_000,
 };
 

@@ -1,0 +1,18 @@
+-- AlterEnum
+ALTER TYPE "OrderStatus" ADD VALUE 'PARTIALLY_REFUNDED';
+
+-- AlterTable
+ALTER TABLE "SupplierOrder" ADD COLUMN "attempts" INTEGER NOT NULL DEFAULT 0,
+ADD COLUMN "nextAttemptAt" TIMESTAMP(3),
+ADD COLUMN "flaggedAt" TIMESTAMP(3),
+ADD COLUMN "trackingStatus" TEXT,
+ADD COLUMN "trackingCheckedAt" TIMESTAMP(3);
+
+-- AlterTable
+ALTER TABLE "WebhookEvent" ADD COLUMN "attempts" INTEGER NOT NULL DEFAULT 0,
+ADD COLUMN "nextAttemptAt" TIMESTAMP(3),
+ADD COLUMN "lockedUntil" TIMESTAMP(3);
+
+-- AlterTable
+ALTER TABLE "Refund" ADD COLUMN "status" TEXT NOT NULL DEFAULT 'SUCCEEDED',
+ADD COLUMN "error" TEXT;

@@ -1,4 +1,4 @@
-import type { PrismaClient } from "@prisma/client";
+import type { PrismaClient, Prisma } from "@prisma/client";
 import { applyCoupon, normaliseCode, type Coupon } from "./coupons";
 
 export async function loadCoupon(db: PrismaClient, rawCode: string): Promise<Coupon | null> {
@@ -35,7 +35,7 @@ export async function quoteCoupon(
  * Counts a redemption once, when the order is paid. The conditional update stops two
  * concurrent payments from taking the last use of a limited code.
  */
-export async function redeemCoupon(db: PrismaClient, code: string): Promise<boolean> {
+export async function redeemCoupon(db: PrismaClient | Prisma.TransactionClient, code: string): Promise<boolean> {
   // One guarded statement: the limit check and the increment happen atomically in the database.
   const n = await db.$executeRaw`
     UPDATE "Coupon" SET redemptions = redemptions + 1

@@ -1,7 +1,8 @@
 import { randomBytes } from "node:crypto";
-import type { PrismaClient } from "@prisma/client";
+import type { OrderStatus, Prisma, PrismaClient } from "@prisma/client";
 import type Stripe from "stripe";
 import type { PreparedCheckout } from "./checkout";
+import { canTransition, transitionOrder, type OrderDb } from "./order-state";
 
 export function newOrderNumber(): string {
   const d = new Date();
@@ -41,36 +42,60 @@ export async function createPendingOrder(db: PrismaClient, p: PreparedCheckout, 
   });
 }
 
+export interface MarkPaidOptions {
+  /** Test seam: runs after every write of the payment transaction, so a throw here must roll all of them back. */
+  afterWrites?: () => Promise<void>;
+}
+
 /**
- * Called from a verified Stripe webhook. Idempotent: replaying the same event
- * returns without changing state.
+ * Called from a verified Stripe webhook. The order status change, its event and the coupon redemption
+ * commit together or not at all. Replaying the same session returns changed: false without new writes.
+ * An order that already expired (FAILED) is not silently revived: the payment is recorded as ATTENTION.
  */
-export async function markOrderPaid(db: PrismaClient, session: Stripe.Checkout.Session): Promise<{ orderId: string; changed: boolean } | null> {
-  const order = await db.order.findUnique({ where: { stripeSessionId: session.id } });
-  if (!order) return null;
-  if (order.status !== "PENDING_PAYMENT") return { orderId: order.id, changed: false };
+export async function markOrderPaid(db: PrismaClient, session: Stripe.Checkout.Session, opts: MarkPaidOptions = {}): Promise<{ orderId: string; changed: boolean } | null> {
+  const found = await db.order.findUnique({ where: { stripeSessionId: session.id }, select: { id: true } });
+  if (!found) return null;
   const addr = session.customer_details?.address
     ? { ...session.customer_details.address, name: session.customer_details.name ?? "", phone: session.customer_details.phone ?? "" }
     : {};
-  const res = await db.order.updateMany({
-    where: { id: order.id, status: "PENDING_PAYMENT" },
-    data: {
-      status: "PAID",
-      stripePaymentIntent: typeof session.payment_intent === "string" ? session.payment_intent : session.payment_intent?.id,
-      shippingAddress: addr as object,
-      email: session.customer_details?.email ?? order.email,
-    },
+  const paymentIntent = typeof session.payment_intent === "string" ? session.payment_intent : session.payment_intent?.id;
+  const email = session.customer_details?.email ?? undefined;
+
+  return db.$transaction(async (tx) => {
+    const order = await tx.order.findUniqueOrThrow({ where: { id: found.id }, select: { id: true, status: true, email: true, couponCode: true } });
+    if (order.status === "FAILED") {
+      await tx.orderEvent.create({ data: { orderId: order.id, type: "ATTENTION", message: "payment received for a checkout that already expired; review before fulfilling" } });
+      return { orderId: order.id, changed: false };
+    }
+    if (order.status !== "PENDING_PAYMENT") return { orderId: order.id, changed: false };
+
+    const t = await transitionOrder(tx, order.id, "PAID", {
+      type: "PAID",
+      message: "payment confirmed by Stripe webhook",
+      data: {
+        stripePaymentIntent: paymentIntent ?? null,
+        shippingAddress: addr as Prisma.InputJsonValue,
+        email: email ?? order.email,
+      },
+    });
+    if (!t.changed) return { orderId: order.id, changed: false }; // a concurrent delivery won the race
+
+    if (order.couponCode) {
+      const { redeemCoupon } = await import("../promotions/service");
+      // A limited code that ran out between checkout and payment is recorded, not silently dropped.
+      const ok = await redeemCoupon(tx, order.couponCode);
+      if (!ok) await tx.orderEvent.create({ data: { orderId: order.id, type: "NOTE", message: `coupon ${order.couponCode} reached its limit before payment; review this order` } });
+    }
+    if (opts.afterWrites) await opts.afterWrites();
+    return { orderId: order.id, changed: true };
   });
-  await db.orderEvent.create({ data: { orderId: order.id, type: "PAID", message: "payment confirmed by Stripe webhook" } });
-  if (res.count === 1 && order.couponCode) {
-    const { redeemCoupon } = await import("../promotions/service");
-    // A limited code that ran out between checkout and payment is recorded, not silently dropped.
-    const ok = await redeemCoupon(db, order.couponCode);
-    if (!ok) await db.orderEvent.create({ data: { orderId: order.id, type: "NOTE", message: `coupon ${order.couponCode} reached its limit before payment; review this order` } });
-  }
-  return { orderId: order.id, changed: res.count === 1 };
 }
 
-export async function expireOrder(db: PrismaClient, sessionId: string) {
-  await db.order.updateMany({ where: { stripeSessionId: sessionId, status: "PENDING_PAYMENT" }, data: { status: "FAILED" } });
+/** Marks an unpaid checkout as failed because Stripe expired the session. Paid or already-failed orders are left alone. */
+export async function expireOrder(db: OrderDb, sessionId: string): Promise<{ found: boolean; changed: boolean; status?: OrderStatus }> {
+  const order = await db.order.findUnique({ where: { stripeSessionId: sessionId }, select: { id: true, status: true } });
+  if (!order) return { found: false, changed: false };
+  if (!canTransition(order.status, "FAILED")) return { found: true, changed: false, status: order.status };
+  const t = await transitionOrder(db, order.id, "FAILED", { type: "EXPIRED", message: "checkout session expired before payment" });
+  return { found: true, changed: t.changed, status: t.to };
 }

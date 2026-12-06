@@ -136,7 +136,13 @@ describe("fulfillment", () => {
     const adapters = new Map<string, SupplierAdapter>([["mock", supplier]]);
     const fail = await submitOrderToSuppliers(db, order.id, adapters, controlsOn);
     expect(fail[0].outcome).toBe("FAILED");
-    const retry = await submitOrderToSuppliers(db, order.id, adapters, controlsOn);
+    // Straight after a failure the worker must wait out the backoff window.
+    const early = await submitOrderToSuppliers(db, order.id, adapters, controlsOn);
+    expect(early[0].outcome).toBe("SKIPPED");
+    expect(early[0].reason).toContain("retry scheduled");
+    // Once the window has passed, the retry submits.
+    const later = new Date(Date.now() + 6 * 60_000);
+    const retry = await submitOrderToSuppliers(db, order.id, adapters, controlsOn, { now: later });
     expect(retry[0].outcome).toBe("SUBMITTED");
   });
 });

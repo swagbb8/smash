@@ -2,10 +2,11 @@ import { db } from "../db";
 import { getActiveAdapters, getControls } from "../runtime";
 import { importFromSupplier } from "./import";
 import { syncSupplierInventory } from "./sync";
-import { submitOrderToSuppliers, syncTracking } from "./fulfillment";
+import { submitOrderToSuppliers, retryDueSupplierOrders, syncTracking } from "./fulfillment";
+import { retryStripeEvents } from "../payments/stripe-events";
 
-export type JobName = "discover" | "sync" | "fulfil" | "tracking";
-export const JOB_NAMES: JobName[] = ["discover", "sync", "fulfil", "tracking"];
+export type JobName = "discover" | "sync" | "fulfil" | "tracking" | "retry";
+export const JOB_NAMES: JobName[] = ["discover", "sync", "fulfil", "tracking", "retry"];
 
 /**
  * Runs one automation job for every enabled supplier. Each supplier and each order is isolated,
@@ -27,6 +28,13 @@ export async function runJob(job: JobName, opts: { discoverBudgetMs?: number } =
     const out = [];
     for (const o of paid) out.push({ orderId: o.id, results: await isolate(o.id, submitOrderToSuppliers(db, o.id, adapters, controls)) });
     result = out;
+  } else if (job === "retry") {
+    // Failed Stripe webhooks and failed supplier submissions, each only once its backoff time has passed.
+    const stripeDeps = { fulfil: (orderId: string) => submitOrderToSuppliers(db, orderId, adapters, controls) };
+    result = {
+      stripe: await isolate("stripe", retryStripeEvents(db, stripeDeps)),
+      suppliers: await isolate("suppliers", retryDueSupplierOrders(db, adapters, controls)),
+    };
   } else {
     result = await isolate("tracking", syncTracking(db, adapters));
   }

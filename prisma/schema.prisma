@@ -24,6 +24,7 @@ enum OrderStatus {
   ON_HOLD
   CANCELLED
   REFUNDED
+  PARTIALLY_REFUNDED
   FAILED
 }
 
@@ -291,6 +292,11 @@ model SupplierOrder {
   trackingNumber   String?
   carrier          String?
   lastError        String?
+  attempts         Int                 @default(0) // failed submission attempts so far
+  nextAttemptAt    DateTime?           // earliest time the worker may retry a failed submission
+  flaggedAt        DateTime?           // set once retries are exhausted; the owner must act
+  trackingStatus   String?             // supplier's own tracking status, as returned by getTracking
+  trackingCheckedAt DateTime?
   createdAt        DateTime            @default(now())
   updatedAt        DateTime            @updatedAt
 
@@ -310,8 +316,10 @@ model Refund {
   id          String   @id @default(cuid())
   orderId     String
   amountCents Int
+  status      String   @default("SUCCEEDED") // PENDING (reserved, Stripe call not confirmed) | SUCCEEDED | FAILED
   stripeRefundId String? @unique
   reason      String?
+  error       String?
   createdAt   DateTime @default(now())
 }
 
@@ -343,8 +351,11 @@ model WebhookEvent {
   type        String
   messageType String?
   payload     Json
-  status      String    @default("RECEIVED") // RECEIVED | PROCESSED | IGNORED | FAILED
+  status      String    @default("RECEIVED") // RECEIVED | PROCESSING | PROCESSED | IGNORED | FAILED
   error       String?
+  attempts    Int       @default(0)
+  nextAttemptAt DateTime? // worker retries a FAILED event only once this has passed
+  lockedUntil DateTime? // lease held by the process handling the event; expired leases can be reclaimed
   receivedAt  DateTime  @default(now())
   processedAt DateTime?
   @@unique([source, messageId])
