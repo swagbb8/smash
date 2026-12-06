@@ -1,13 +1,16 @@
 import { readVisitorId as visitorId } from "@/lib/visitor";
 import { getCartLines } from "@/lib/storefront/cart";
 import { money } from "@/lib/format";
+import { db } from "@/lib/db";
+import { getPricingPolicy } from "@/lib/commerce/policy";
 import { updateCartAction } from "../actions";
 
 
 export default async function CartPage() {
   const lines = await getCartLines(await visitorId());
   const subtotal = lines.reduce((s, l) => s + l.unitPriceCents * l.quantity, 0);
-  const shipping = subtotal >= 5000 || subtotal === 0 ? 0 : 599;
+  const { freeShippingThresholdCents } = await getPricingPolicy(db);
+  const shipping = subtotal >= freeShippingThresholdCents || subtotal === 0 ? 0 : 599;
   if (lines.length === 0) {
     return <div className="py-16 text-center"><p className="text-lg">Your cart is empty.</p><a href="/shop" className="mt-4 inline-block underline">Continue shopping</a></div>;
   }

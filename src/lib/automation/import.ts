@@ -1,25 +1,10 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
 import type { SupplierAdapter, SupplierProductDetail } from "../supplier/types";
-import { computeRetailPriceCents, estimateNetProfitCents } from "../commerce/pricing";
+import { estimateNetProfitCents, guardedRetailCents } from "../commerce/pricing";
 import { dedupeKey, evaluateEligibility } from "../commerce/catalog-rules";
+import { getPricingPolicy, type PricingPolicy } from "../commerce/policy";
 
-export interface PricingPolicy {
-  targetMarginRate: number;
-  paymentFeeRate: number;
-  paymentFeeFixedCents: number;
-  overheadRate: number;
-  minProfitCents: number;
-  maxDeliveryDays: number;
-}
-
-export const DEFAULT_POLICY: PricingPolicy = {
-  targetMarginRate: 0.3,
-  paymentFeeRate: 0.029,
-  paymentFeeFixedCents: 30,
-  overheadRate: 0.05,
-  minProfitCents: 300,
-  maxDeliveryDays: 21,
-};
+export { DEFAULT_POLICY, type PricingPolicy } from "../commerce/policy";
 
 export interface ImportReport {
   supplier: string;
@@ -39,7 +24,7 @@ export async function importFromSupplier(
   adapter: SupplierAdapter,
   opts: { keywords?: string[]; pagesPerKeyword?: number; pageSize?: number; policy?: PricingPolicy; deadline?: number } = {},
 ): Promise<ImportReport> {
-  const policy = opts.policy ?? DEFAULT_POLICY;
+  const policy = opts.policy ?? (await getPricingPolicy(db));
   const report: ImportReport = { supplier: adapter.code, scanned: 0, published: 0, excluded: 0, merged: 0, errors: [] };
   const supplier = await db.supplier.upsert({
     where: { code: adapter.code },
@@ -114,14 +99,8 @@ async function upsertDetail(
     return;
   }
 
-  const retailCents = computeRetailPriceCents({
-    supplierCostCents: cheapest.costCents,
-    shippingCostCents: shippingCents,
-    targetMarginRate: policy.targetMarginRate,
-    paymentFeeRate: policy.paymentFeeRate,
-    paymentFeeFixedCents: policy.paymentFeeFixedCents,
-    overheadRate: policy.overheadRate,
-  });
+  // Same price the repricing job would set: target margin, raised to the minimum-profit floor.
+  const retailCents = guardedRetailCents(policy, cheapest.costCents, shippingCents).retailCents;
   const netProfitCents = estimateNetProfitCents({
     retailCents,
     supplierCostCents: cheapest.costCents,

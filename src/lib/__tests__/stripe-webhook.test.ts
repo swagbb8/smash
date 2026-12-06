@@ -86,7 +86,7 @@ describe("Stripe webhook: one record and one state change per event", () => {
   });
 
   it("records every event once, including types it does not act on", async () => {
-    await handleStripeEvent(db, { id: "evt_other_1", object: "event", type: "charge.succeeded", data: { object: {} } } as unknown as Stripe.Event, noFulfil);
+    await handleStripeEvent(db, { id: "evt_other_1", object: "event", type: "customer.created", data: { object: {} } } as unknown as Stripe.Event, noFulfil);
     const row = await db.webhookEvent.findUniqueOrThrow({ where: { source_messageId: { source: "stripe", messageId: "evt_other_1" } } });
     expect(row.status).toBe("IGNORED");
     expect(row.error).toContain("unhandled event type");

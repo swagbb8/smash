@@ -1,3 +1,4 @@
+import { recordStripeFee } from "../finance/profit";
 import type { Prisma, PrismaClient } from "@prisma/client";
 import type Stripe from "stripe";
 import { markOrderPaid, expireOrder } from "./orders";
@@ -112,6 +113,14 @@ async function apply(db: PrismaClient, event: Stripe.Event, deps: StripeEventDep
     const res = await expireOrder(db, session.id);
     if (!res.found) return { status: "IGNORED", detail: "no order for this checkout session" };
     return res.changed ? { status: "PROCESSED" } : { status: "IGNORED", detail: `order already ${res.status}` };
+  }
+  if (event.type === "charge.succeeded") {
+    // Replaces the estimated card fee with Stripe's actual fee, only when the event carries it.
+    const charge = event.data.object as Stripe.Charge;
+    const pi = typeof charge.payment_intent === "string" ? charge.payment_intent : charge.payment_intent?.id;
+    if (!pi) return { status: "IGNORED", detail: "charge without payment intent" };
+    await recordStripeFee(db, pi, charge.balance_transaction);
+    return { status: "PROCESSED" };
   }
   return { status: "IGNORED", detail: `unhandled event type ${event.type}` };
 }

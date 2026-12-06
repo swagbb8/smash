@@ -3,6 +3,7 @@ import type { OrderStatus, Prisma, PrismaClient } from "@prisma/client";
 import type Stripe from "stripe";
 import type { PreparedCheckout } from "./checkout";
 import { canTransition, transitionOrder, type OrderDb } from "./order-state";
+import { recordEstimatedProfit } from "../finance/profit";
 
 export function newOrderNumber(): string {
   const d = new Date();
@@ -61,7 +62,7 @@ export async function markOrderPaid(db: PrismaClient, session: Stripe.Checkout.S
   const paymentIntent = typeof session.payment_intent === "string" ? session.payment_intent : session.payment_intent?.id;
   const email = session.customer_details?.email ?? undefined;
 
-  return db.$transaction(async (tx) => {
+  const result = await db.$transaction(async (tx) => {
     const order = await tx.order.findUniqueOrThrow({ where: { id: found.id }, select: { id: true, status: true, email: true, couponCode: true } });
     if (order.status === "FAILED") {
       await tx.orderEvent.create({ data: { orderId: order.id, type: "ATTENTION", message: "payment received for a checkout that already expired; review before fulfilling" } });
@@ -89,6 +90,16 @@ export async function markOrderPaid(db: PrismaClient, session: Stripe.Checkout.S
     if (opts.afterWrites) await opts.afterWrites();
     return { orderId: order.id, changed: true };
   });
+  if (result.changed) {
+    // The profit estimate is fixed at the moment of sale. It runs after the payment commits, so a
+    // failure here is recorded and can never undo the payment.
+    try {
+      await recordEstimatedProfit(db, result.orderId);
+    } catch (e) {
+      await db.orderEvent.create({ data: { orderId: result.orderId, type: "NOTE", message: `profit estimate not recorded: ${(e as Error).message}` } });
+    }
+  }
+  return result;
 }
 
 /** Marks an unpaid checkout as failed because Stripe expired the session. Paid or already-failed orders are left alone. */

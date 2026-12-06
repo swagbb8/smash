@@ -6,6 +6,7 @@ import { db } from "@/lib/db";
 import { checkPassword, clearAdminCookie, requireAdmin, setAdminCookie } from "@/lib/admin/auth";
 import { getActiveAdapters, getControls, setControls } from "@/lib/runtime";
 import { importFromSupplier } from "@/lib/automation/import";
+import { getPricingPolicy, savePricingPolicy, validatePolicy, type PricingPolicy } from "@/lib/commerce/policy";
 import { syncSupplierInventory } from "@/lib/automation/sync";
 import { submitOrderToSuppliers, syncTracking } from "@/lib/automation/fulfillment";
 import { getStripe, stripeMode } from "@/lib/payments/stripe";
@@ -37,6 +38,36 @@ export async function updateControlsAction(formData: FormData) {
   });
   await db.auditLog.create({ data: { actor: "owner", action: "controls.update", detail: Object.fromEntries(formData) as object } });
   revalidatePath("/admin/settings");
+}
+
+/** Saves the pricing policy. Rates are entered as percentages and money as dollars; nothing is saved unless every field is valid. */
+export async function updatePricingPolicyAction(formData: FormData) {
+  await requireAdmin();
+  const num = (k: string) => {
+    const v = String(formData.get(k) ?? "").trim();
+    return v === "" ? Number.NaN : Number(v);
+  };
+  const pct = (k: string) => num(k) / 100;
+  const dollars = (k: string) => Math.round(num(k) * 100);
+  const policy: PricingPolicy = {
+    targetMarginRate: pct("targetMarginPct"),
+    paymentFeeRate: pct("paymentFeePct"),
+    paymentFeeFixedCents: Math.round(num("paymentFeeFixedCents")),
+    overheadRate: pct("overheadPct"),
+    advertisingRate: pct("advertisingPct"),
+    refundAllowanceRate: pct("refundAllowancePct"),
+    minProfitCents: dollars("minProfitDollars"),
+    maxDeliveryDays: Math.round(num("maxDeliveryDays")),
+    freeShippingThresholdCents: dollars("freeShippingDollars"),
+    priceChangeToleranceCents: dollars("priceChangeToleranceDollars"),
+  };
+  const errors = validatePolicy(policy);
+  if (errors.length > 0) redirect(`/admin/settings?msg=${encodeURIComponent(errors.join("; "))}`);
+  const before = await getPricingPolicy(db);
+  await savePricingPolicy(db, policy);
+  await db.auditLog.create({ data: { actor: "owner", action: "pricing.policy.update", detail: { before: { ...before }, after: { ...policy } } } });
+  revalidatePath("/admin/settings");
+  redirect(`/admin/settings?msg=${encodeURIComponent("Pricing policy saved. Prices follow it at the next reprice run, within 60 minutes.")}`);
 }
 
 export async function toggleProductAction(formData: FormData) {

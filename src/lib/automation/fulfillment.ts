@@ -94,7 +94,7 @@ export async function submitOrderToSuppliers(
 
   // Group lines by chosen supplier.
   type Line = { item: (typeof order.items)[number]; externalVariantId: string };
-  const groups = new Map<string, { code: string; supplierId: string; lines: Line[]; cost: number }>();
+  const groups = new Map<string, { code: string; supplierId: string; lines: Line[]; cost: number; freight: number }>();
   for (const item of order.items) {
     const choice = await routeVariant(db, item.variantId, item.quantity);
     if (!choice) {
@@ -107,9 +107,10 @@ export async function submitOrderToSuppliers(
       }
       return [{ supplierCode: "-", outcome: "FAILED", reason: `no supplier for ${item.variant.sku}` }];
     }
-    const g = groups.get(choice.supplierCode) ?? { code: choice.supplierCode, supplierId: choice.supplierId, lines: [], cost: 0 };
+    const g = groups.get(choice.supplierCode) ?? { code: choice.supplierCode, supplierId: choice.supplierId, lines: [], cost: 0, freight: 0 };
     g.lines.push({ item, externalVariantId: choice.externalVariantId });
     g.cost += (choice.costCents + choice.shippingCents) * item.quantity;
+    g.freight += choice.shippingCents * item.quantity;
     groups.set(choice.supplierCode, g);
   }
 
@@ -173,7 +174,7 @@ export async function submitOrderToSuppliers(
     if (!existing) {
       try {
         so = await db.supplierOrder.create({
-          data: { orderId, supplierId: g.supplierId, idempotencyKey, status: "PENDING", costCents: g.cost },
+          data: { orderId, supplierId: g.supplierId, idempotencyKey, status: "PENDING", costCents: g.cost, shippingCents: g.freight },
           select: { id: true, attempts: true },
         });
       } catch (e) {
@@ -188,7 +189,7 @@ export async function submitOrderToSuppliers(
           id: existing.id,
           OR: [{ status: "FAILED" }, { status: "PENDING", updatedAt: { lt: new Date(now.getTime() - STALE_PENDING_MS) } }],
         },
-        data: { status: "PENDING", lastError: null, costCents: g.cost, ...retryReset },
+        data: { status: "PENDING", lastError: null, costCents: g.cost, shippingCents: g.freight, ...retryReset },
       });
       if (claimed.count !== 1) {
         results.push(inProgress);

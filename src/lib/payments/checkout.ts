@@ -4,6 +4,7 @@ import { brand } from "@/config/brand";
 import { canAcceptCheckout, type ControlState } from "../commerce/controls";
 import { stripeMode } from "./stripe";
 import { sellableVariantWhere } from "../storefront/visibility";
+import { getPricingPolicy } from "../commerce/policy";
 
 export interface CheckoutLine { variantId: string; quantity: number }
 
@@ -41,8 +42,9 @@ export async function prepareCheckout(db: PrismaClient, lines: CheckoutLine[], o
       image: v.product.imageUrls[0],
     });
   }
-  // Free-shipping threshold is an owner setting; default $50.
-  const shipping = subtotal >= 5000 ? 0 : 599;
+  // Free-shipping threshold is an owner setting in the pricing policy; default $50.
+  const { freeShippingThresholdCents } = await getPricingPolicy(db);
+  const shipping = subtotal >= freeShippingThresholdCents ? 0 : 599;
   let discount = 0;
   let couponCode: string | undefined;
   if (opts.couponCode) {

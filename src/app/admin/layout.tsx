@@ -6,7 +6,7 @@ import { logoutAction } from "./actions";
 
 const NAV = [
   ["/admin", "Overview"], ["/admin/products", "Products"], ["/admin/connections", "Supplier connections"], ["/admin/suppliers", "Supplier tools"],
-  ["/admin/orders", "Orders"], ["/admin/refunds", "Refunds"], ["/admin/finance", "Finance"], ["/admin/settings", "Automation & settings"],
+  ["/admin/comparison", "Supplier comparison"], ["/admin/orders", "Orders"], ["/admin/refunds", "Refunds"], ["/admin/finance", "Finance"], ["/admin/settings", "Automation & settings"],
 ];
 
 export default async function AdminLayout({ children }: { children: React.ReactNode }) {
