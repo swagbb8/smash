@@ -1,0 +1,89 @@
+import type { PrismaClient } from "@prisma/client";
+import type Stripe from "stripe";
+import { brand } from "@/config/brand";
+import { canAcceptCheckout, type ControlState } from "../commerce/controls";
+import { stripeMode } from "./stripe";
+import { sellableVariantWhere } from "../storefront/visibility";
+
+export interface CheckoutLine { variantId: string; quantity: number }
+
+export interface PreparedCheckout {
+  subtotalCents: number;
+  discountCents: number;
+  couponCode?: string;
+  shippingCents: number;
+  totalCents: number;
+  lines: { variantId: string; productTitle: string; optionLabel: string; quantity: number; unitPriceCents: number; image?: string }[];
+}
+
+/** Prices come from the database only. The browser never supplies a price. */
+export async function prepareCheckout(db: PrismaClient, lines: CheckoutLine[], opts: { couponCode?: string; isFirstOrder?: boolean } = {}): Promise<PreparedCheckout> {
+  if (lines.length === 0) throw new Error("cart is empty");
+  const variants = await db.variant.findMany({
+    where: { id: { in: lines.map((l) => l.variantId) }, ...sellableVariantWhere() },
+    include: { product: true },
+  });
+  const out: PreparedCheckout["lines"] = [];
+  let subtotal = 0;
+  const categoryOf = new Map<string, string>();
+  for (const l of lines) {
+    const v = variants.find((x) => x.id === l.variantId);
+    if (!v) throw new Error(`item unavailable: ${l.variantId}`);
+    if (!Number.isInteger(l.quantity) || l.quantity < 1 || l.quantity > 20) throw new Error("invalid quantity");
+    subtotal += v.priceCents * l.quantity;
+    if (v.product.categoryId) categoryOf.set(v.id, v.product.categoryId);
+    out.push({
+      variantId: v.id,
+      productTitle: v.product.title,
+      optionLabel: v.optionLabel,
+      quantity: l.quantity,
+      unitPriceCents: v.priceCents,
+      image: v.product.imageUrls[0],
+    });
+  }
+  // Free-shipping threshold is an owner setting; default $50.
+  const shipping = subtotal >= 5000 ? 0 : 599;
+  let discount = 0;
+  let couponCode: string | undefined;
+  if (opts.couponCode) {
+    const { quoteCoupon } = await import("../promotions/service");
+    const q = await quoteCoupon(db, opts.couponCode, {
+      subtotalCents: subtotal,
+      isFirstOrder: opts.isFirstOrder ?? false,
+      lines: out.map((l) => ({ categoryId: categoryOf.get(l.variantId), lineCents: l.unitPriceCents * l.quantity })),
+    });
+    discount = q.discountCents;
+    couponCode = q.code;
+  }
+  return { subtotalCents: subtotal, discountCents: discount, couponCode, shippingCents: shipping, totalCents: subtotal - discount + shipping, lines: out };
+}
+
+/** Builds Stripe Checkout line items for a prepared cart (test mode unless owner enabled live). */
+export function toStripeLineItems(p: PreparedCheckout): Stripe.Checkout.SessionCreateParams.LineItem[] {
+  const items: Stripe.Checkout.SessionCreateParams.LineItem[] = p.lines.map((l) => ({
+    quantity: l.quantity,
+    price_data: {
+      currency: brand.currency,
+      unit_amount: l.unitPriceCents,
+      product_data: {
+        name: `${l.productTitle} (${l.optionLabel})`,
+        images: l.image ? [l.image] : undefined,
+      },
+    },
+  }));
+  if (p.shippingCents > 0) {
+    items.push({
+      quantity: 1,
+      price_data: { currency: brand.currency, unit_amount: p.shippingCents, product_data: { name: "Shipping" } },
+    });
+  }
+  return items;
+}
+
+export function assertCheckoutAllowed(controls: ControlState, key = process.env.STRIPE_SECRET_KEY) {
+  const mode = stripeMode(key);
+  if (mode === "none") throw new Error("Stripe is not configured");
+  const d = canAcceptCheckout(controls, mode === "live" ? "live" : "test");
+  if (!d.allowed) throw new Error(d.reason);
+  return mode;
+}

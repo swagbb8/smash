@@ -1,0 +1,35 @@
+import { db } from "../db";
+import { getActiveAdapters, getControls } from "../runtime";
+import { importFromSupplier } from "./import";
+import { syncSupplierInventory } from "./sync";
+import { submitOrderToSuppliers, syncTracking } from "./fulfillment";
+
+export type JobName = "discover" | "sync" | "fulfil" | "tracking";
+export const JOB_NAMES: JobName[] = ["discover", "sync", "fulfil", "tracking"];
+
+/**
+ * Runs one automation job for every enabled supplier. Each supplier and each order is isolated,
+ * so one failure is recorded and the rest continue. Nothing runs during an emergency shutdown.
+ */
+export async function runJob(job: JobName, opts: { discoverBudgetMs?: number } = {}) {
+  const controls = await getControls();
+  if (controls.emergencyShutdown) return { job, skipped: "emergency shutdown active" };
+  const adapters = await getActiveAdapters();
+  const isolate = <T>(label: string, p: Promise<T>) => p.catch((e) => ({ error: `${label}: ${(e as Error).message}` }));
+  let result: unknown;
+  if (job === "discover") {
+    const deadline = Date.now() + (opts.discoverBudgetMs ?? 20 * 60_000);
+    result = await Promise.all([...adapters.values()].map((a) => isolate(a.code, importFromSupplier(db, a, { deadline }))));
+  } else if (job === "sync") {
+    result = await Promise.all([...adapters.values()].map((a) => isolate(a.code, syncSupplierInventory(db, a))));
+  } else if (job === "fulfil") {
+    const paid = await db.order.findMany({ where: { status: { in: ["PAID", "ON_HOLD"] } }, select: { id: true }, take: 50, orderBy: { createdAt: "asc" } });
+    const out = [];
+    for (const o of paid) out.push({ orderId: o.id, results: await isolate(o.id, submitOrderToSuppliers(db, o.id, adapters, controls)) });
+    result = out;
+  } else {
+    result = await isolate("tracking", syncTracking(db, adapters));
+  }
+  await db.auditLog.create({ data: { actor: "worker", action: `job.${job}`, detail: { suppliers: [...adapters.keys()], result: JSON.parse(JSON.stringify(result)) } } }).catch(() => {});
+  return { job, result };
+}

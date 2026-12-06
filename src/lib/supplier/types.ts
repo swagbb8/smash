@@ -1,0 +1,96 @@
+// Contract every supplier integration must implement.
+// Adding a supplier = write one adapter file implementing SupplierAdapter and register it in registry.ts.
+
+export interface SupplierProductSummary {
+  externalId: string;
+  title: string;
+  imageUrls: string[];
+  category?: string;
+  brand?: string;
+  sellPriceCents: number; // supplier's suggested price, informational only
+}
+
+export interface SupplierVariantDetail {
+  externalVariantId: string;
+  sku?: string;
+  optionLabel: string;
+  costCents: number;
+  stock: number;
+  weightGrams?: number;
+}
+
+export interface SupplierProductDetail extends SupplierProductSummary {
+  description: string;
+  variants: SupplierVariantDetail[];
+  originCountry?: string;
+  restricted?: boolean;     // supplier-flagged restricted/hazardous
+  recalled?: boolean;       // supplier or regulator flagged recall
+}
+
+export interface FreightQuote {
+  method: string;
+  costCents: number;
+  minDays?: number;
+  maxDays?: number;
+}
+
+export interface FreightRequest {
+  destinationCountry: string;
+  items: { externalVariantId: string; quantity: number }[];
+}
+
+export interface SupplierOrderRequest {
+  idempotencyKey: string;   // our order number + supplier code
+  orderNumber: string;
+  shipping: {
+    countryCode: string;
+    province: string;
+    city: string;
+    address: string;
+    zip?: string;
+    customerName: string;
+    phone?: string;
+  };
+  items: { externalVariantId: string; quantity: number }[];
+  shippingMethod: string;
+}
+
+export interface SupplierOrderResult {
+  externalOrderId: string;
+  costCents: number;
+  status: "CONFIRMED" | "SUBMITTED";
+}
+
+export interface SupplierTracking {
+  externalOrderId: string;
+  status: "PENDING" | "SHIPPED" | "DELIVERED" | "EXCEPTION" | "CANCELLED";
+  trackingNumber?: string;
+  carrier?: string;
+  updatedAt?: string;
+}
+
+export interface SupplierAdapter {
+  readonly code: string;          // stable id, e.g. "cj"
+  readonly name: string;
+  /** True if the supplier ships without supplier branding (blind/neutral packaging). Verified per supplier. */
+  readonly supportsNeutralPackaging: boolean;
+
+  searchProducts(query: { keyword?: string; categoryId?: string; page: number; pageSize: number }): Promise<SupplierProductSummary[]>;
+  getProduct(externalId: string): Promise<SupplierProductDetail | null>;
+  getFreight(req: FreightRequest): Promise<FreightQuote[]>;
+  /** Must be safe to call with the same idempotencyKey more than once. */
+  createOrder(req: SupplierOrderRequest): Promise<SupplierOrderResult>;
+  getTracking(externalOrderId: string): Promise<SupplierTracking | null>;
+  cancelOrder(externalOrderId: string): Promise<void>;
+}
+
+export class SupplierError extends Error {
+  constructor(
+    message: string,
+    public readonly supplier: string,
+    public readonly retryable: boolean,
+  ) {
+    super(message);
+    this.name = "SupplierError";
+  }
+}

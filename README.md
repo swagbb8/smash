@@ -1,36 +1,156 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# SMASH Market — automated dropshipping storefront
 
-## Getting Started
+Next.js 16 · TypeScript · PostgreSQL (Prisma) · Stripe Checkout (test mode) · Vitest
 
-First, run the development server:
+> **Status: development build, not published.** Nothing is live. Payments are test-mode only, and no supplier
+> orders can be submitted until you switch on the owner authorisation in the dashboard.
+
+## Quick start (local)
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+# 1. PostgreSQL 16 running locally, with the role/database from .env (see below)
+cp .env.example .env.local            # then edit secrets
+echo 'DATABASE_URL="postgresql://smash:smash_dev@localhost:5432/smash_market?schema=public"' > .env
+npx prisma migrate deploy             # apply migrations
+npm run seed -- 300                   # load 300 SANDBOX (mock) products through the real import pipeline
+npm run dev                           # http://localhost:3000
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Owner dashboard: `http://localhost:3000/admin/login` (password = `ADMIN_PASSWORD` in `.env.local`).
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+Tests (run against a separate database, never dev data):
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+```bash
+npm test          # 30 tests: CJ client, pricing, eligibility, spend gates, DB lifecycle, storefront
+npm run typecheck
+npm run build
+```
 
-## Learn More
+## Configuration
 
-To learn more about Next.js, take a look at the following resources:
+| Variable | Purpose |
+| --- | --- |
+| `DATABASE_URL` | PostgreSQL connection string (dev: local; production: hosted). |
+| `STRIPE_SECRET_KEY` | `sk_test_…` for test mode. Live keys (`sk_live_…`) are refused unless the owner enables live checkout in the dashboard. |
+| `STRIPE_WEBHOOK_SECRET` | `whsec_…` from `stripe listen` or the Stripe dashboard. Required to accept payments. |
+| `NEXT_PUBLIC_SITE_URL` | Public URL used for Checkout return links. |
+| `CJ_API_KEY` | CJdropshipping API key. Empty = CJ adapter inactive (the mock supplier is used instead). |
+| `CJ_REQUESTS_PER_SECOND` | Match your CJ sales level (1–6). Default 1. |
+| `CRON_SECRET` | Bearer token for `POST /api/cron`. Required to run automation remotely. |
+| `SECRETS_KEY` | 32-byte base64 key that encrypts supplier credentials at rest. Generate once, keep in the host's secret store, and back it up separately. Without it, credentials cannot be saved. |
+| `STORE_MODE` | Set to `production` on the live host. Hides sandbox (MOCK) products from search, product pages, wishlists, cart and checkout. |
+| `ADMIN_PASSWORD` | Owner dashboard password. The default `change-me-locally` is refused in production. |
+| `NEXT_PUBLIC_BRAND_NAME`, `…_LOGO_TEXT`, `…_LOGO_URL`, `…_TAGLINE`, `…_PRIMARY`, `…_ACCENT`, `NEXT_PUBLIC_SUPPORT_EMAIL` | Rebrand without code changes. Defaults are in `src/config/brand.ts`. |
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+### Placeholders that need your input
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+- **CJdropshipping API key** — create an account, then set `CJ_API_KEY`.
+- **Stripe test keys and webhook secret** — from the Stripe dashboard (test mode).
+- **Hosted PostgreSQL** — any provider (Neon, Supabase, Netlify DB, RDS). Set `DATABASE_URL` and run `npx prisma migrate deploy`.
+- **Business details** — legal name, registration, tax registration, returns/shipping policy text, support address.
+- **Brand assets** — logo, colours, final name (currently "SMASH Market", temporary).
 
-## Deploy on Vercel
+## Architecture
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+```
+src/
+  config/brand.ts            single source of branding
+  lib/supplier/
+    types.ts                 SupplierAdapter contract (every supplier implements this)
+    registry.ts              modular registration; a supplier is active only if credentials + DB flag are set
+    cj/client.ts             CJ HTTP client: token lifecycle, 1-req/s throttle, error envelopes
+    cj/adapter.ts            CJ mapping (verified endpoints only; tracking/cancel throw until verified)
+    mock/                    sandbox supplier + deterministic mock catalogue (clearly labelled MOCK)
+    matrix.ts                supplier research matrix (researched ≠ integrated)
+  lib/commerce/
+    pricing.ts               target-margin pricing, fees, .99 price points, profit estimate
+    catalog-rules.ts         eligibility (counterfeit, restricted, recall, image, stock, profit, delivery), dedupe
+    controls.ts              emergency shutdown, live-mode gate, supplier-order authorisation, spend caps
+  lib/automation/
+    import.ts                discover → freight → price → eligibility → dedupe → publish (per-product isolation)
+    sync.ts                  refresh stock and cost, unpublish unavailable/unsafe/unprofitable listings
+    fulfillment.ts           route to cheapest reliable supplier; gated, idempotent submission; tracking sync
+    reports.ts               revenue, refunds, supplier cost, fees, net operating profit, best sellers, reliability
+  lib/payments/              Stripe test-mode guard, server-side pricing, pending → paid order lifecycle
+  lib/storefront/            cart, wishlist, paged product search (no full-catalogue loads)
+  app/                       storefront pages, Stripe webhook, cron endpoint, owner dashboard
+prisma/schema.prisma         PostgreSQL schema (products, variants, listings, orders, supplier orders, controls, audit)
+```
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+### Key safety properties (enforced in code and tested)
+
+- **Prices come from the database.** The browser never supplies a price; checkout recomputes totals.
+- **Only verified buyers can review**, and only after a shipped or delivered order line exists.
+- **Supplier submission is idempotent.** A `SupplierOrder` row keyed `orderId:supplier` is written before the supplier call, so retries cannot create a second supplier order. Tested.
+- **Spend gates:** supplier orders need owner authorisation, a per-order cap and a daily cap; a cap of $0 blocks spending. Tested.
+- **Emergency shutdown** blocks checkout, supplier orders and the automation cycle.
+- **Failure isolation:** each supplier's import, sync and fulfilment runs independently. A broken supplier is reported and skipped. Tested.
+- **Stripe webhooks are signature-verified**; replayed `checkout.session.completed` events do not change order state. Tested.
+- **Unsafe products are excluded before publishing**: counterfeit-looking titles, restricted terms, supplier-flagged restricted or recalled items, missing images, out-of-stock items, slow delivery, and unprofitable margins.
+
+## Integrations: what is real and what is not
+
+| Integration | Status | Evidence |
+| --- | --- | --- |
+| **Mock supplier (sandbox)** | Working, for testing only | Full pipeline tested. Never a real supplier. |
+| **CJdropshipping** | Adapter built, **not connected to a live account** | Verified from docs: API-key auth → 180-day tokens, product list/detail, freight calculation, `createOrderV2` (uses `payType=3`, create without charging balance). **Unverified:** the success-code and token-expiry field names (assumed, check on first live call); order tracking; cancellation; webhooks. Tracking and cancel throw until confirmed. |
+| Printful, Spocket, Syncee, Trendsi, AliExpress | **Researched, not built** | Listed in the Suppliers page matrix with what is and isn't verified. None are presented as integrations. |
+
+## Scaling notes (100k → 1M+ listings)
+
+- Import, sync and fulfilment run in **batches per supplier**; nothing loads the whole catalogue.
+- Storefront queries are **paged** (max 48 per page) with indexed ordering (`trendScore`, `createdAt`, `discountPercent`).
+- **Next step before 1M rows:** replace the `contains` title search with a Postgres `tsvector` column and GIN index, and add a trigram index for typo tolerance. The current search is correct but will be slow at that size.
+- Run `POST /api/cron?mode=discover|sync|fulfil|tracking` on a schedule, rather than one long job.
+
+## Deployment (not done)
+
+Do not deploy until you have reviewed the test-mode flow end to end.
+
+1. Create a hosted PostgreSQL database and set `DATABASE_URL`.
+2. Set all production environment variables in the host's settings (not in files). Use a strong `ADMIN_PASSWORD` and a random `CRON_SECRET`.
+3. Create a Stripe webhook endpoint at `https://<your-site>/api/stripe/webhook` for `checkout.session.completed` and `checkout.session.expired`, and set `STRIPE_WEBHOOK_SECRET`.
+4. Run `npx prisma migrate deploy` against the production database.
+5. Schedule `POST https://<your-site>/api/cron` with `Authorization: Bearer $CRON_SECRET` every 15–60 minutes.
+6. Keep live checkout and supplier orders **off** in the dashboard until you have authorised each one.
+
+The app is a standard Next.js app and can be hosted on Netlify, which you use for other projects. Set the environment variables in Netlify's site settings. Your local database isn't reachable from Netlify, so `DATABASE_URL` must point at a hosted PostgreSQL instance. I haven't tested a Netlify deployment yet.
+
+## Known gaps
+
+- Product reviews: the server action is implemented and the verified-buyer rule is tested, but there is no review form on the product page yet.
+- Account sign-in: the storefront uses an anonymous visitor cookie for carts and wishlists. Customer accounts and saved addresses are not built.
+- Discount engine: products have a `discountPercent` field, but there is no coupon system yet.
+- Trending and recommendations: `trendScore` is stored but never updated, so the "trending" order is currently arbitrary. Recommendations are not built.
+- Automatic supplier discovery: the import uses a keyword list you set in the dashboard. Automatic category discovery depends on the CJ endpoints being verified.
+- Pricing policy is edited in code (`DEFAULT_POLICY`), not in the dashboard yet.
+- Refunds use the Stripe refund API and are not tested against a live Stripe account. Test them with `stripe trigger` once keys are set.
+- Shipping address for supplier orders is taken from Stripe Checkout and is not validated before submission.
+- Tax: no tax calculation. Add Stripe Tax or your own rules before launch.
+
+
+## Background worker
+
+`scripts/worker.ts` is a long-running process that keeps the business operating without the owner's browser:
+
+| Job | Interval | What it does |
+| --- | --- | --- |
+| fulfil | 2 min | Submits paid orders to suppliers (idempotent, spend-gated) |
+| sync | 15 min | Refreshes stock, cost and availability for enabled suppliers |
+| tracking | 30 min | Pulls shipment updates |
+| discover | 6 h | Imports and merges eligible products, reading every page (20-minute budget per run; the next run resumes) |
+
+Run it with `npx tsx scripts/worker.ts`, or call `POST /api/cron?mode=<job>` with the bearer token from a scheduler. Each job checks `emergencyShutdown` first and writes one audit-log entry per run. The worker stops cleanly on SIGTERM.
+
+## Browser tests
+
+With the server running on port 3100 and the dev seed loaded (`npx tsx scripts/seed.ts 120`):
+
+    npm install --no-save playwright-core
+    BASE=http://localhost:3100 ADMIN_PASSWORD=<password> node e2e/journey.mjs
+
+The script covers browsing, search, product page, cart, checkout refusal without Stripe keys, wishlist, order tracking, the admin login gate and the connection center. It uses the system Chrome at `/usr/bin/google-chrome`; change `executablePath` on other machines.
+
+## Test counts
+
+`npx vitest run` runs every unit and integration test (92 at the last run). Set `TEST_DATABASE_URL` to a disposable database; the suite truncates tables.

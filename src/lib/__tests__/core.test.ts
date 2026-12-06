@@ -1,0 +1,177 @@
+import { describe, expect, it } from "vitest";
+import { CJClient } from "../supplier/cj/client";
+import { CJAdapter, parseAging, toCents } from "../supplier/cj/adapter";
+import { MockSupplier } from "../supplier/mock/adapter";
+import { computeRetailPriceCents, estimateNetProfitCents } from "../commerce/pricing";
+import { dedupeKey, evaluateEligibility, titleSimilarity } from "../commerce/catalog-rules";
+import { canAcceptCheckout, canSubmitSupplierOrder, type ControlState } from "../commerce/controls";
+
+const open: ControlState = {
+  liveCheckoutEnabled: true,
+  supplierOrdersEnabled: true,
+  emergencyShutdown: false,
+  dailySupplierSpendCapCents: 100_000,
+  perOrderSupplierCapCents: 20_000,
+};
+
+function jsonRes(body: unknown, status = 200) {
+  return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+}
+
+describe("CJClient auth + throttle", () => {
+  it("fetches a token once, sends CJ-Access-Token, and throttles to requestsPerSecond", async () => {
+    const calls: { url: string; headers: Record<string, string> }[] = [];
+    let clock = 0;
+    const sleeps: number[] = [];
+    const fetchImpl = async (url: string, init?: RequestInit) => {
+      const headers = (init?.headers ?? {}) as Record<string, string>;
+      calls.push({ url, headers });
+      if (url.endsWith("/authentication/getAccessToken")) {
+        return jsonRes({
+          code: 200, result: true, data: {
+            accessToken: "AT", refreshToken: "RT",
+            accessTokenExpiryDate: new Date(Date.now() + 180 * 86400e3).toISOString(),
+          },
+        });
+      }
+      return jsonRes({ code: 200, result: true, data: { productList: [] } });
+    };
+    const client = new CJClient({
+      apiKey: "k", requestsPerSecond: 2, fetchImpl,
+      now: () => clock,
+      sleep: async (ms) => { sleeps.push(ms); clock += ms; },
+    });
+    const adapter = new CJAdapter(client);
+    await adapter.searchProducts({ keyword: "mug", page: 1, pageSize: 10 });
+    await adapter.searchProducts({ keyword: "lamp", page: 1, pageSize: 10 });
+
+    expect(calls[0].url).toMatch(/\/authentication\/getAccessToken$/);
+    expect(calls.filter((c) => c.url.includes("getAccessToken")).length).toBe(1);
+    const productCalls = calls.filter((c) => c.url.includes("/product/listV2"));
+    expect(productCalls[0].headers["CJ-Access-Token"]).toBe("AT");
+    expect(productCalls[0].url).toContain("keyWord=mug");
+    expect(sleeps.length).toBeGreaterThan(0);
+    expect(Math.max(...sleeps)).toBeLessThanOrEqual(500);
+  });
+
+  it("surfaces CJ error envelopes as non-retryable SupplierError", async () => {
+    const fetchImpl = async (url: string) =>
+      url.includes("getAccessToken")
+        ? jsonRes({ code: 200, result: true, data: { accessToken: "A", refreshToken: "R", accessTokenExpiryDate: new Date(Date.now() + 1e9).toISOString() } })
+        : jsonRes({ code: 1600001, result: false, message: "bad vid", data: null });
+    const client = new CJClient({ apiKey: "k", fetchImpl, sleep: async () => {} });
+    await expect(new CJAdapter(client).getProduct("x")).rejects.toMatchObject({ retryable: false });
+    await expect(client.post("/logistic/freightCalculate", {})).rejects.toMatchObject({ retryable: false });
+  });
+
+  it("marks HTTP 429 as retryable", async () => {
+    const fetchImpl = async (url: string) =>
+      url.includes("getAccessToken")
+        ? jsonRes({ code: 200, result: true, data: { accessToken: "A", refreshToken: "R", accessTokenExpiryDate: new Date(Date.now() + 1e9).toISOString() } })
+        : new Response("", { status: 429 });
+    const client = new CJClient({ apiKey: "k", fetchImpl, sleep: async () => {} });
+    await expect(client.get("/product/listV2")).rejects.toMatchObject({ retryable: true });
+  });
+});
+
+describe("CJ parsing helpers", () => {
+  it("converts price strings to cents and parses aging ranges", () => {
+    expect(toCents("12.345")).toBe(1235);
+    expect(toCents(undefined)).toBe(0);
+    expect(parseAging("2-5")).toEqual([2, 5]);
+    expect(parseAging(undefined)).toEqual([undefined, undefined]);
+  });
+});
+
+describe("pricing", () => {
+  it("computes a .99 retail price that clears the target margin after fees", () => {
+    const input = {
+      supplierCostCents: 1000, shippingCostCents: 400, targetMarginRate: 0.3,
+      paymentFeeRate: 0.029, paymentFeeFixedCents: 30, overheadRate: 0.05,
+    };
+    const retail = computeRetailPriceCents(input);
+    expect(retail % 100).toBe(99);
+    const profit = estimateNetProfitCents({
+      retailCents: retail, supplierCostCents: 1000, shippingCostCents: 400,
+      paymentFeeRate: 0.029, paymentFeeFixedCents: 30,
+    });
+    expect(profit / retail).toBeGreaterThanOrEqual(0.3 - 0.01);
+  });
+
+  it("refuses impossible margins", () => {
+    expect(() => computeRetailPriceCents({
+      supplierCostCents: 1, shippingCostCents: 0, targetMarginRate: 0.9,
+      paymentFeeRate: 0.05, paymentFeeFixedCents: 0, overheadRate: 0.1,
+    })).toThrow();
+  });
+});
+
+describe("eligibility and dedupe", () => {
+  const base = {
+    title: "Ceramic coffee mug 12oz", imageUrls: ["https://x/a.jpg"], stock: 50,
+    costCents: 500, retailCents: 2499, minProfitCents: 500, netProfitCents: 1200, maxDeliveryDays: 21,
+  };
+  it("accepts a clean product", () => {
+    expect(evaluateEligibility(base)).toEqual({ eligible: true });
+  });
+  it("excludes counterfeit, restricted, recalled, unlicensed and unprofitable items", () => {
+    const r = evaluateEligibility({ ...base, title: "Replica Nike sneakers" });
+    expect(r.eligible).toBe(false);
+    const r2 = evaluateEligibility({ ...base, supplierRecalled: true, netProfitCents: 10 });
+    expect(r2.eligible === false && r2.reasons).toEqual(expect.arrayContaining(["supplier or regulator flagged recall", "net profit below minimum"]));
+    const r3 = evaluateEligibility({ ...base, title: "Vape pen starter kit" });
+    expect(r3.eligible).toBe(false);
+  });
+  it("detects duplicates by normalised key and near-duplicate similarity", () => {
+    expect(dedupeKey("The Ceramic Coffee Mug, 12oz!")).toBe(dedupeKey("Ceramic coffee mug 12oz"));
+    expect(titleSimilarity("ceramic coffee mug 12oz", "ceramic coffee mug 12 oz")).toBeGreaterThan(0.6);
+    expect(titleSimilarity("ceramic mug", "wireless earbuds")).toBe(0);
+  });
+});
+
+describe("spend and shutdown gates", () => {
+  it("blocks everything during emergency shutdown", () => {
+    expect(canAcceptCheckout({ ...open, emergencyShutdown: true }, "test").allowed).toBe(false);
+    expect(canSubmitSupplierOrder({ ...open, emergencyShutdown: true }, { orderCostCents: 100, spentTodayCents: 0, alreadySubmitted: false }).allowed).toBe(false);
+  });
+  it("requires owner authorisation for live checkout", () => {
+    expect(canAcceptCheckout({ ...open, liveCheckoutEnabled: false }, "live").allowed).toBe(false);
+    expect(canAcceptCheckout({ ...open, liveCheckoutEnabled: false }, "test").allowed).toBe(true);
+  });
+  it("enforces per-order and daily caps and denies with zero caps", () => {
+    const ok = { orderCostCents: 5000, spentTodayCents: 0, alreadySubmitted: false };
+    expect(canSubmitSupplierOrder(open, ok).allowed).toBe(true);
+    expect(canSubmitSupplierOrder(open, { ...ok, orderCostCents: 25_000 }).allowed).toBe(false);
+    expect(canSubmitSupplierOrder(open, { ...ok, spentTodayCents: 98_000 }).allowed).toBe(false);
+    expect(canSubmitSupplierOrder({ ...open, perOrderSupplierCapCents: 0 }, ok).allowed).toBe(false);
+  });
+  it("blocks duplicate supplier submissions", () => {
+    expect(canSubmitSupplierOrder(open, { orderCostCents: 100, spentTodayCents: 0, alreadySubmitted: true }).allowed).toBe(false);
+  });
+});
+
+describe("mock supplier (sandbox)", () => {
+  it("is idempotent on idempotencyKey and never double-submits", async () => {
+    const s = new MockSupplier();
+    const req = {
+      idempotencyKey: "ORD1:mock", orderNumber: "ORD1",
+      shipping: { countryCode: "US", province: "IL", city: "Wheaton", address: "1 Main", customerName: "T" },
+      items: [{ externalVariantId: "v1", quantity: 1 }], shippingMethod: "Standard",
+    };
+    const a = await s.createOrder(req);
+    const b = await s.createOrder(req);
+    expect(a).toEqual(b);
+    expect(s.submitted.size).toBe(1);
+  });
+  it("supports simulated failure then recovery", async () => {
+    const s = new MockSupplier();
+    s.failNextOrder = true;
+    const req = {
+      idempotencyKey: "ORD2:mock", orderNumber: "ORD2",
+      shipping: { countryCode: "US", province: "IL", city: "X", address: "y", customerName: "z" },
+      items: [{ externalVariantId: "v1", quantity: 1 }], shippingMethod: "Standard",
+    };
+    await expect(s.createOrder(req)).rejects.toMatchObject({ retryable: true });
+    await expect(s.createOrder(req)).resolves.toMatchObject({ status: "CONFIRMED" });
+  });
+});

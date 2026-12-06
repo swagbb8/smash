@@ -1,0 +1,109 @@
+import type { PrismaClient } from "@prisma/client";
+import type { SupplierAdapter } from "../supplier/types";
+import { evaluateEligibility } from "../commerce/catalog-rules";
+import { estimateNetProfitCents } from "../commerce/pricing";
+import type { PricingPolicy } from "./import";
+import { DEFAULT_POLICY } from "./import";
+
+export interface SyncReport {
+  supplier: string;
+  checked: number;
+  unpublished: number;
+  repriced: number;
+  errors: string[];
+}
+
+/**
+ * Refreshes stock and cost for every published listing of one supplier.
+ * Unpublishes listings that are out of stock, unprofitable, or no longer eligible.
+ * Each listing is isolated: an error on one never stops the others.
+ */
+export async function syncSupplierInventory(
+  db: PrismaClient,
+  adapter: SupplierAdapter,
+  policy: PricingPolicy = DEFAULT_POLICY,
+): Promise<SyncReport> {
+  const report: SyncReport = { supplier: adapter.code, checked: 0, unpublished: 0, repriced: 0, errors: [] };
+  const supplier = await db.supplier.findUnique({ where: { code: adapter.code } });
+  if (!supplier) return report;
+
+  const listings = await db.supplierListing.findMany({
+    where: { supplierId: supplier.id, status: "PUBLISHED" },
+    include: { variants: { include: { variant: true } }, product: true },
+  });
+
+  for (const l of listings) {
+    report.checked++;
+    try {
+      const detail = await adapter.getProduct(l.externalId);
+      if (!detail) {
+        await unpublishListing(db, l.id, l.productId, "supplier product no longer available");
+        report.unpublished++;
+        continue;
+      }
+      const byVid = new Map(detail.variants.map((v) => [v.externalVariantId, v]));
+      let totalStock = 0;
+      let cheapestCost = Number.POSITIVE_INFINITY;
+      for (const sv of l.variants) {
+        const fresh = byVid.get(sv.externalVariantId);
+        const stock = fresh?.stock ?? 0;
+        const cost = fresh?.costCents ?? sv.costCents;
+        totalStock += stock;
+        if (stock > 0) cheapestCost = Math.min(cheapestCost, cost);
+        await db.supplierVariant.update({ where: { id: sv.id }, data: { stock, costCents: cost } });
+        await db.variant.update({
+          where: { id: sv.variantId },
+          data: { available: stock > 0 && sv.variant.priceCents > cost },
+        });
+      }
+      const cost = Number.isFinite(cheapestCost) ? cheapestCost : l.costCents;
+      const retail = Math.max(...l.variants.map((v) => v.variant.priceCents));
+      const net = estimateNetProfitCents({
+        retailCents: retail,
+        supplierCostCents: cost,
+        shippingCostCents: l.shippingCents,
+        paymentFeeRate: policy.paymentFeeRate,
+        paymentFeeFixedCents: policy.paymentFeeFixedCents,
+      });
+      const elig = evaluateEligibility({
+        title: l.product.title,
+        brand: l.product.brand ?? undefined,
+        imageUrls: l.product.imageUrls,
+        supplierRestricted: detail.restricted,
+        supplierRecalled: detail.recalled,
+        stock: totalStock,
+        costCents: cost + l.shippingCents,
+        retailCents: retail,
+        minProfitCents: policy.minProfitCents,
+        netProfitCents: net,
+        maxDeliveryDays: policy.maxDeliveryDays,
+        deliveryMaxDays: l.deliveryDaysMax ?? undefined,
+      });
+      await db.supplierListing.update({
+        where: { id: l.id },
+        data: { costCents: Number.isFinite(cheapestCost) ? cheapestCost : l.costCents, lastCheckedAt: new Date() },
+      });
+      if (!elig.eligible) {
+        await unpublishListing(db, l.id, l.productId, elig.reasons.join("; "));
+        report.unpublished++;
+      } else {
+        report.repriced++;
+      }
+    } catch (e) {
+      report.errors.push(`${l.externalId}: ${(e as Error).message}`);
+    }
+  }
+  return report;
+}
+
+async function unpublishListing(db: PrismaClient, listingId: string, productId: string, reason: string) {
+  await db.supplierListing.update({
+    where: { id: listingId },
+    data: { status: "UNPUBLISHED", rawPayload: { reasons: [reason] } },
+  });
+  const remaining = await db.supplierListing.count({ where: { productId, status: "PUBLISHED" } });
+  if (remaining === 0) {
+    await db.product.update({ where: { id: productId }, data: { published: false } });
+    await db.variant.updateMany({ where: { productId }, data: { available: false } });
+  }
+}
