@@ -62,12 +62,16 @@ Baseline: `integration` @ d171f78. Each worker has its own worktree under /home/
 | Payments: webhook idempotency, order state machine, fulfilment retry, tracking, refunds | feat/payments | smash_w4 | 20261207120000_ | running |
 | BI: pricing policy, repricing job, actual vs estimated profit, expenses, supplier comparison, P&L CSV | feat/bi | smash_w5 | 20261207130000_ | running |
 | Security: audit and fixes | feat/security | smash_w6 | 20261207140000_ | running |
+| Suppliers: official-doc research, Printful and Printify adapters, more suppliers in the connection center | feat/suppliers | smash_w7 | 20261207150000_ | running |
+| Automation: JobRun leases, retries/backoff, persistent scheduler, discovery cursor, admin automation page | feat/automation | smash_w8 | 20261207160000_ | running |
+| Testing: mobile/desktop regression, abuse tests, HTTP benchmark, coverage, bug fixes | feat/testing | smash_w9 | none | running |
+| Deployment: hosting cost plan, netlify.toml + scheduled functions, health, logging, backups, setup wizard | feat/deploy | smash_w10 | 20261207170000_ | running |
 
-Queued (start when a slot frees): supplier integrations and research (W1), background automation hardening and scheduling (W7), continuous testing and performance (W9), deployment and setup wizard (W10).
+All ten workers launched. Workers are LLM-bound rather than CPU-bound (load ~1 with six running), so the four queued workers were started early; 6 GB swap covers concurrent builds.
 
-Merge order planned: security, payments, bi, customer, catalog, design. After each merge run `scripts/verify-all.sh` (migrations, typecheck, all tests, build, seed, every browser test in e2e/).
+Merge order planned: security, payments, automation, bi, customer, suppliers, catalog, deploy, testing, design (adjusted to whichever finishes first; known overlap: cycle.ts/worker.ts touched by automation, bi and customer). After each merge run `scripts/verify-all.sh` (migrations, typecheck, all tests, build, seed, every browser test in e2e/).
 
-Concurrency limit: this environment has 2 CPUs and 8 GB RAM. Six concurrent workers is the ceiling; more would risk out-of-memory kills of the shared PostgreSQL. Queued workers start as slots free.
+Environment: 2 CPUs, 8 GB RAM + 6 GB swap, Postgres max_connections 250.
 
 ## Resuming in a new session
 1. `service postgresql start` (the container does not keep it running). max_connections is set to 250 via ALTER SYSTEM and persists.
