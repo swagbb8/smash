@@ -1,14 +1,17 @@
 import { requireAdmin } from "@/lib/admin/auth";
+import { db } from "@/lib/db";
 import { getControls } from "@/lib/runtime";
 import { stripeMode } from "@/lib/payments/stripe";
-import { DEFAULT_POLICY } from "@/lib/automation/import";
-import { updateControlsAction } from "../actions";
+import { getPricingPolicy } from "@/lib/commerce/policy";
+import { updateControlsAction, updatePricingPolicyAction } from "../actions";
 import { brand } from "@/config/brand";
 
 
-export default async function Settings() {
+export default async function Settings({ searchParams }: { searchParams: Promise<{ msg?: string }> }) {
   await requireAdmin();
+  const sp = await searchParams;
   const c = await getControls();
+  const p = await getPricingPolicy(db);
   const mode = stripeMode();
   const env = [
     ["Database", !!process.env.DATABASE_URL],
@@ -34,11 +37,25 @@ export default async function Settings() {
         <button className="btn-primary">Save controls</button>
       </form>
 
-      <section className="space-y-2 rounded-xl border p-5 text-sm">
-        <h2 className="font-bold">Pricing policy (defaults)</h2>
-        <p>Target margin {(DEFAULT_POLICY.targetMarginRate * 100).toFixed(0)}% · payment fee {(DEFAULT_POLICY.paymentFeeRate * 100).toFixed(1)}% + {DEFAULT_POLICY.paymentFeeFixedCents}¢ · overhead {(DEFAULT_POLICY.overheadRate * 100).toFixed(0)}% · minimum profit ${(DEFAULT_POLICY.minProfitCents / 100).toFixed(2)} · max delivery {DEFAULT_POLICY.maxDeliveryDays} days.</p>
-        <p className="text-xs text-neutral-500">Editable in code (src/lib/automation/import.ts) until a policy table is added in the next iteration.</p>
-      </section>
+      {sp.msg ? <p className="rounded bg-neutral-100 p-3 text-sm">{sp.msg}</p> : null}
+      <form action={updatePricingPolicyAction} className="space-y-4 rounded-xl border p-5 text-sm">
+        <h2 className="font-bold">Pricing policy</h2>
+        <p className="text-xs text-neutral-500">Drives import and the hourly reprice job. Retail = cost + freight, plus the payment fee, sized so the margin target holds after every allowance. Price never falls below the minimum profit.</p>
+        <div className="grid grid-cols-2 gap-3">
+          <label>Target margin (%)<input name="targetMarginPct" type="number" step="0.1" min="0" defaultValue={+(p.targetMarginRate * 100).toFixed(2)} className="mt-1 w-full rounded border px-2 py-1" /></label>
+          <label>Minimum profit per unit ($)<input name="minProfitDollars" type="number" step="0.01" min="0" defaultValue={(p.minProfitCents / 100).toFixed(2)} className="mt-1 w-full rounded border px-2 py-1" /></label>
+          <label>Card fee (%)<input name="paymentFeePct" type="number" step="0.001" min="0" defaultValue={+(p.paymentFeeRate * 100).toFixed(3)} className="mt-1 w-full rounded border px-2 py-1" /></label>
+          <label>Card fixed fee (¢)<input name="paymentFeeFixedCents" type="number" step="1" min="0" defaultValue={p.paymentFeeFixedCents} className="mt-1 w-full rounded border px-2 py-1" /></label>
+          <label>Overhead (%)<input name="overheadPct" type="number" step="0.1" min="0" defaultValue={+(p.overheadRate * 100).toFixed(2)} className="mt-1 w-full rounded border px-2 py-1" /></label>
+          <label>Advertising allowance (%)<input name="advertisingPct" type="number" step="0.1" min="0" defaultValue={+(p.advertisingRate * 100).toFixed(2)} className="mt-1 w-full rounded border px-2 py-1" /></label>
+          <label>Refund allowance (%)<input name="refundAllowancePct" type="number" step="0.1" min="0" defaultValue={+(p.refundAllowanceRate * 100).toFixed(2)} className="mt-1 w-full rounded border px-2 py-1" /></label>
+          <label>Max delivery days<input name="maxDeliveryDays" type="number" step="1" min="1" max="365" defaultValue={p.maxDeliveryDays} className="mt-1 w-full rounded border px-2 py-1" /></label>
+          <label>Free shipping from ($)<input name="freeShippingDollars" type="number" step="0.01" min="0" defaultValue={(p.freeShippingThresholdCents / 100).toFixed(2)} className="mt-1 w-full rounded border px-2 py-1" /></label>
+          <label>Log reprice changes above ($)<input name="priceChangeToleranceDollars" type="number" step="0.01" min="0" defaultValue={(p.priceChangeToleranceCents / 100).toFixed(2)} className="mt-1 w-full rounded border px-2 py-1" /></label>
+        </div>
+        <p className="text-xs text-neutral-500">Smaller reprice moves are applied but not written to the price-change log.</p>
+        <button className="btn-primary">Save pricing policy</button>
+      </form>
 
       <section className="space-y-2 rounded-xl border p-5 text-sm">
         <h2 className="font-bold">Configuration status</h2>

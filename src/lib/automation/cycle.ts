@@ -2,10 +2,11 @@ import { db } from "../db";
 import { getActiveAdapters, getControls } from "../runtime";
 import { importFromSupplier } from "./import";
 import { syncSupplierInventory } from "./sync";
+import { repriceCatalog } from "./reprice";
 import { submitOrderToSuppliers, syncTracking } from "./fulfillment";
 
-export type JobName = "discover" | "sync" | "fulfil" | "tracking";
-export const JOB_NAMES: JobName[] = ["discover", "sync", "fulfil", "tracking"];
+export type JobName = "discover" | "sync" | "reprice" | "fulfil" | "tracking";
+export const JOB_NAMES: JobName[] = ["discover", "sync", "reprice", "fulfil", "tracking"];
 
 /**
  * Runs one automation job for every enabled supplier. Each supplier and each order is isolated,
@@ -22,6 +23,8 @@ export async function runJob(job: JobName, opts: { discoverBudgetMs?: number } =
     result = await Promise.all([...adapters.values()].map((a) => isolate(a.code, importFromSupplier(db, a, { deadline }))));
   } else if (job === "sync") {
     result = await Promise.all([...adapters.values()].map((a) => isolate(a.code, syncSupplierInventory(db, a))));
+  } else if (job === "reprice") {
+    result = await isolate("reprice", repriceCatalog(db));
   } else if (job === "fulfil") {
     const paid = await db.order.findMany({ where: { status: { in: ["PAID", "ON_HOLD"] } }, select: { id: true }, take: 50, orderBy: { createdAt: "asc" } });
     const out = [];

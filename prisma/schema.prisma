@@ -116,6 +116,7 @@ model Variant {
   orderItems  OrderItem[]
   cartItems   CartItem[]
   listingVariants SupplierVariant[]
+  priceChanges PriceChange[]
 
   @@index([productId])
 }
@@ -253,6 +254,7 @@ model Order {
   items             OrderItem[]
   supplierOrders    SupplierOrder[]
   events            OrderEvent[]
+  profit            OrderProfit?
 
   @@index([status])
 }
@@ -281,7 +283,8 @@ model SupplierOrder {
   idempotencyKey   String              @unique // `${orderId}:${supplierCode}`
   status           SupplierOrderStatus @default(PENDING)
   externalOrderId  String?
-  costCents        Int                 @default(0)
+  costCents        Int                 @default(0) // total charged by the supplier, freight included
+  shippingCents    Int                 @default(0) // freight portion of costCents
   trackingNumber   String?
   carrier          String?
   lastError        String?
@@ -342,4 +345,69 @@ model WebhookEvent {
   receivedAt  DateTime  @default(now())
   processedAt DateTime?
   @@unique([source, messageId])
+}
+
+// Owner-controlled pricing policy. Singleton row. Rates are decimal fractions (0.029 = 2.9%).
+model PricingPolicy {
+  id                         String   @id @default("singleton")
+  targetMarginRate           Float    @default(0.3)
+  paymentFeeRate             Float    @default(0.029)
+  paymentFeeFixedCents       Int      @default(30)
+  overheadRate               Float    @default(0.05)
+  advertisingRate            Float    @default(0)
+  refundAllowanceRate        Float    @default(0)
+  minProfitCents             Int      @default(300)
+  maxDeliveryDays            Int      @default(21)
+  freeShippingThresholdCents Int      @default(5000)
+  priceChangeToleranceCents  Int      @default(50)
+  updatedAt                  DateTime @updatedAt
+}
+
+// Audit trail for automated repricing. Written only when a change exceeds priceChangeToleranceCents.
+model PriceChange {
+  id                String   @id @default(cuid())
+  variantId         String
+  variant           Variant  @relation(fields: [variantId], references: [id], onDelete: Cascade)
+  oldPriceCents     Int
+  newPriceCents     Int
+  supplierCostCents Int
+  shippingCents     Int
+  floorApplied      Boolean  @default(false)
+  reason            String   @default("COST_OR_FREIGHT_CHANGE")
+  createdAt         DateTime @default(now())
+
+  @@index([variantId, createdAt])
+  @@index([createdAt])
+}
+
+// Business expense ledger. Recurring expenses count in every month from their own month onward.
+model Expense {
+  id          String   @id @default(cuid())
+  category    String // ADVERTISING | SOFTWARE | HOSTING | PACKAGING | PROFESSIONAL | OTHER
+  amountCents Int
+  date        DateTime // UTC date the expense was incurred
+  note        String   @default("")
+  recurring   Boolean  @default(false)
+  createdAt   DateTime @default(now())
+
+  @@index([date])
+}
+
+// Per-order profit. The estimate is written once, at payment, and never recalculated.
+// The Stripe fields are filled only when a balance transaction with a fee is supplied.
+model OrderProfit {
+  id                      String    @id @default(cuid())
+  orderId                 String    @unique
+  order                   Order     @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  estimatedAt             DateTime  @default(now())
+  estRevenueCents         Int
+  estProductCostCents     Int
+  estShippingCents        Int
+  estPaymentFeeCents      Int
+  estRefundAllowanceCents Int
+  estProfitCents          Int? // null when no in-stock supplier route existed at the time of sale
+  estNote                 String?
+  stripeFeeCents          Int? // actual fee, only from a Stripe balance transaction
+  stripeBalanceTxnId      String?
+  stripeFeeRecordedAt     DateTime?
 }

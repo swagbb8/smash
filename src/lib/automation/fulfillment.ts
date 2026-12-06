@@ -67,7 +67,7 @@ export async function submitOrderToSuppliers(
 
   // Group lines by chosen supplier.
   type Line = { item: (typeof order.items)[number]; externalVariantId: string };
-  const groups = new Map<string, { code: string; supplierId: string; lines: Line[]; cost: number }>();
+  const groups = new Map<string, { code: string; supplierId: string; lines: Line[]; cost: number; freight: number }>();
   for (const item of order.items) {
     const choice = await routeVariant(db, item.variantId, item.quantity);
     if (!choice) {
@@ -75,9 +75,10 @@ export async function submitOrderToSuppliers(
       await db.orderEvent.create({ data: { orderId, type: "ON_HOLD", message: `no in-stock supplier for ${item.variant.sku}` } });
       return [{ supplierCode: "-", outcome: "FAILED", reason: `no supplier for ${item.variant.sku}` }];
     }
-    const g = groups.get(choice.supplierCode) ?? { code: choice.supplierCode, supplierId: choice.supplierId, lines: [], cost: 0 };
+    const g = groups.get(choice.supplierCode) ?? { code: choice.supplierCode, supplierId: choice.supplierId, lines: [], cost: 0, freight: 0 };
     g.lines.push({ item, externalVariantId: choice.externalVariantId });
     g.cost += (choice.costCents + choice.shippingCents) * item.quantity;
+    g.freight += choice.shippingCents * item.quantity;
     groups.set(choice.supplierCode, g);
   }
 
@@ -110,8 +111,8 @@ export async function submitOrderToSuppliers(
 
     const so = await db.supplierOrder.upsert({
       where: { idempotencyKey },
-      update: { status: "PENDING", lastError: null, costCents: g.cost },
-      create: { orderId, supplierId: g.supplierId, idempotencyKey, status: "PENDING", costCents: g.cost },
+      update: { status: "PENDING", lastError: null, costCents: g.cost, shippingCents: g.freight },
+      create: { orderId, supplierId: g.supplierId, idempotencyKey, status: "PENDING", costCents: g.cost, shippingCents: g.freight },
     });
     try {
       const addr = order.shippingAddress as Record<string, string>;

@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import type { PrismaClient } from "@prisma/client";
 import type Stripe from "stripe";
 import type { PreparedCheckout } from "./checkout";
+import { recordEstimatedProfit } from "../finance/profit";
 
 export function newOrderNumber(): string {
   const d = new Date();
@@ -67,6 +68,14 @@ export async function markOrderPaid(db: PrismaClient, session: Stripe.Checkout.S
     // A limited code that ran out between checkout and payment is recorded, not silently dropped.
     const ok = await redeemCoupon(db, order.couponCode);
     if (!ok) await db.orderEvent.create({ data: { orderId: order.id, type: "NOTE", message: `coupon ${order.couponCode} reached its limit before payment; review this order` } });
+  }
+  if (res.count === 1) {
+    // The profit estimate is fixed at the moment of sale. A failure here must never undo the payment.
+    try {
+      await recordEstimatedProfit(db, order.id);
+    } catch (e) {
+      await db.orderEvent.create({ data: { orderId: order.id, type: "NOTE", message: `profit estimate not recorded: ${(e as Error).message}` } });
+    }
   }
   return { orderId: order.id, changed: res.count === 1 };
 }

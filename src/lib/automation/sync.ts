@@ -2,8 +2,7 @@ import type { PrismaClient } from "@prisma/client";
 import type { SupplierAdapter } from "../supplier/types";
 import { evaluateEligibility } from "../commerce/catalog-rules";
 import { estimateNetProfitCents } from "../commerce/pricing";
-import type { PricingPolicy } from "./import";
-import { DEFAULT_POLICY } from "./import";
+import { getPricingPolicy, type PricingPolicy } from "../commerce/policy";
 
 export interface SyncReport {
   supplier: string;
@@ -21,8 +20,9 @@ export interface SyncReport {
 export async function syncSupplierInventory(
   db: PrismaClient,
   adapter: SupplierAdapter,
-  policy: PricingPolicy = DEFAULT_POLICY,
+  policyOverride?: PricingPolicy,
 ): Promise<SyncReport> {
+  const policy = policyOverride ?? (await getPricingPolicy(db));
   const report: SyncReport = { supplier: adapter.code, checked: 0, unpublished: 0, repriced: 0, errors: [] };
   const supplier = await db.supplier.findUnique({ where: { code: adapter.code } });
   if (!supplier) return report;
