@@ -83,3 +83,9 @@ Environment: 2 CPUs, 8 GB RAM + 6 GB swap, Postgres max_connections 250.
 4. Read this file, then `git log --oneline integration` to see what has merged.
 
 Deferred by owner: SMASH Drink Lab.
+
+
+## Session log: usage-limit stop (17:48)
+At ~15:45 all 13 workers stopped on the 5-hour usage limit (13 concurrent workers consumed it in about two hours). Saved work: uncommitted changes in the security, payments, bi, customer, catalog and design worktrees; the other seven worktrees (suppliers, automation, testing, deploy, compliance, notifications, returns) had made no file changes yet.
+Recovery: PostgreSQL restarted, swap recreated, all worker databases intact. Resumed six workers (security, payments, bi, customer, catalog, design). Held for a later session: suppliers, automation, testing, deploy, compliance, notifications, returns. Their full briefs are in this conversation and the worktree/branch names above; relaunch them after the six merge. Do not run more than ~6 workers concurrently.
+Nothing is merged into integration yet. Worker output is unreviewed until merged and verified with scripts/verify-all.sh.
