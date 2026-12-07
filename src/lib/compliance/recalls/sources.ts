@@ -43,11 +43,15 @@ export function cpscUrl(from: Date): string {
 /** UPC-like digit runs (10 to 14 digits, spaces/hyphens allowed inside) found in free text. */
 export function extractUpcs(text: string): string[] {
   const out = new Set<string>();
-  const re = /(?:UPC|GTIN|EAN|barcode)[^0-9]{0,12}((?:\d[ -]?){9,13}\d)|\b(\d{12,14})\b/gi;
-  for (const m of text.matchAll(re)) {
-    const digits = (m[1] ?? m[2] ?? "").replace(/\D/g, "");
-    if (digits.length >= 10 && digits.length <= 14) out.add(digits);
+  const valid = (d: string) => d.length >= 10 && d.length <= 14;
+  // After a UPC/GTIN label, groups separated by one space or hyphen may form one code ("77343 19271"). The label's
+  // groups are tried as prefixes, so "UPC 041220708413 365 ORGANIC" yields the 12-digit code and not a merged run.
+  for (const m of text.matchAll(/(?:UPC|GTIN|EAN|barcode)[^0-9]{0,12}((?:\d+[ -]){0,3}\d+)/gi)) {
+    const groups = m[1].split(/[ -]/);
+    let acc = "";
+    for (const g of groups) { acc += g; if (valid(acc)) out.add(acc); }
   }
+  for (const m of text.matchAll(/(?<![0-9])(\d{12,14})(?![0-9])/g)) out.add(m[1]);
   return [...out];
 }
 

@@ -85,16 +85,26 @@ export async function matchNotice(db: PrismaClient, n: NormalisedNotice): Promis
     }
   }
 
-  // Title only: full-text candidates on the three longest distinctive words, then scored in code.
-  const probe = [...noticeTokens].filter((t) => /^[a-z0-9]+$/.test(t)).sort((a, b) => b.length - a.length).slice(0, 3);
+  // Title only: the notice's product-name lines (first four lines of its product text). Full-text candidates come from the
+  // three longest distinctive words of the first two lines, then each candidate is scored against the best-matching line.
+  const lines = n.productText.split("\n").map((l) => l.slice(0, 200)).filter((l) => l.trim()).slice(0, 4).map((l) => new Set(distinctive(tokens(l))));
+  const probe = [...new Set(lines.slice(0, 2).flatMap((l) => [...l]))].filter((t) => /^[a-z0-9]+$/.test(t)).sort((a, b) => b.length - a.length).slice(0, 3);
   if (probe.length >= 2) {
     const q = probe.map((t) => `${t}:*`).join(" | ");
     const rows = await db.$queryRaw<{ id: string; title: string; brand: string | null }[]>`
       SELECT "id", "title", "brand" FROM "Product" WHERE "searchVector" @@ to_tsquery('simple', ${q}) LIMIT 200`;
     for (const r of rows) {
-      const { shared, jaccard } = overlap(r.title, r.brand, noticeTokens);
-      if (shared >= 3 && jaccard >= 0.6) put({ productId: r.id, confidence: "HIGH", matchedOn: ["TITLE"] });
-      else if (shared >= 3 && jaccard >= 0.4) put({ productId: r.id, confidence: "MEDIUM", matchedOn: ["TITLE"] });
+      const pt = new Set(distinctive(tokens(r.title)));
+      let best = { shared: 0, jaccard: 0 };
+      for (const line of lines) {
+        let shared = 0;
+        for (const t of pt) if (line.has(t)) shared++;
+        const union = pt.size + line.size - shared;
+        const jaccard = union === 0 ? 0 : shared / union;
+        if (jaccard > best.jaccard) best = { shared, jaccard };
+      }
+      if (best.shared >= 3 && best.jaccard >= 0.6) put({ productId: r.id, confidence: "HIGH", matchedOn: ["TITLE"] });
+      else if (best.shared >= 3 && best.jaccard >= 0.4) put({ productId: r.id, confidence: "MEDIUM", matchedOn: ["TITLE"] });
     }
   }
   void normaliseBrandKey;
