@@ -33,6 +33,9 @@ export const JOB_POLICIES: Record<string, JobPolicy> = {
   reprice: { ...base, intervalMs: 60 * 60_000, leaseMs: 15 * 60_000 },
   discover: { ...base, intervalMs: 6 * 60 * 60_000, leaseMs: 30 * 60_000, backoffBaseMs: 2 * 60_000, backoffCapMs: 2 * 3_600_000 },
   watchdog: { ...base, intervalMs: 5 * 60_000, leaseMs: 5 * 60_000 },
+  email: { ...base, intervalMs: 60_000, leaseMs: 5 * 60_000 },
+  // Recall feeds (openFDA, CPSC). FDA data updates weekly; CPSC publishes on weekdays. Needs no supplier.
+  recalls: { ...base, intervalMs: 6 * 60 * 60_000, leaseMs: 15 * 60_000, backoffBaseMs: 5 * 60_000, backoffCapMs: 2 * 3_600_000 },
 };
 export const DEFAULT_POLICY_FALLBACK: JobPolicy = { ...base, intervalMs: 10 * 60_000, leaseMs: 10 * 60_000 };
 export const policyFor = (job: string): JobPolicy => JOB_POLICIES[job] ?? DEFAULT_POLICY_FALLBACK;

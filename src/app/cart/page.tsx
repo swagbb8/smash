@@ -4,13 +4,18 @@ import { getCartLines } from "@/lib/storefront/cart";
 import { money } from "@/lib/format";
 import { db } from "@/lib/db";
 import { getPricingPolicy } from "@/lib/commerce/policy";
+import { prepareCheckout, type PreparedCheckout } from "@/lib/payments/checkout";
+import { SHIPPING_SOURCE_TEXT } from "@/lib/checkout/shipping";
+import { US_STATES, isUsState } from "@/lib/checkout/states";
 import { updateCartAction } from "../actions";
 import { ProductImage } from "@/components/ProductImage";
 
-// Standard shipping; the free-shipping threshold comes from the owner pricing policy.
+// Standard shipping used only if the quote itself cannot be built (for example an item just went out of stock).
 const STANDARD_SHIPPING_CENTS = 599;
 
-export default async function CartPage() {
+export default async function CartPage({ searchParams }: { searchParams: Promise<{ state?: string }> }) {
+  const sp = await searchParams;
+  const state = sp.state && isUsState(sp.state) ? sp.state.toUpperCase() : "";
   const lines = await getCartLines(await visitorId());
   if (lines.length === 0) {
     return (
@@ -25,7 +30,16 @@ export default async function CartPage() {
   const units = lines.reduce((n, l) => n + l.quantity, 0);
   const subtotal = lines.reduce((s, l) => s + l.unitPriceCents * l.quantity, 0);
   const { freeShippingThresholdCents } = await getPricingPolicy(db);
-  const shipping = subtotal === 0 || subtotal >= freeShippingThresholdCents ? 0 : STANDARD_SHIPPING_CENTS;
+  // The same calculation checkout uses, so the cart total matches what is charged (before any coupon).
+  let quote: PreparedCheckout | null = null;
+  try {
+    quote = await prepareCheckout(db, lines.map((l) => ({ variantId: l.variantId, quantity: l.quantity })), { state: state || null, estimate: true });
+  } catch {
+    quote = null;
+  }
+  const shipping = quote ? quote.shippingCents : subtotal === 0 || subtotal >= freeShippingThresholdCents ? 0 : STANDARD_SHIPPING_CENTS;
+  const taxCents = quote?.taxCents ?? 0;
+  const taxMode = quote?.taxMode ?? "OFF";
 
   return (
     <div className="space-y-6">
@@ -74,9 +88,27 @@ export default async function CartPage() {
           <h2 id="summary-heading" className="text-lg font-bold">Order summary</h2>
           <dl className="space-y-2 text-sm">
             <div className="flex justify-between gap-4"><dt>Subtotal ({units} {units === 1 ? "item" : "items"})</dt><dd className="font-medium">{money(subtotal)}</dd></div>
-            <div className="flex justify-between gap-4"><dt>Shipping</dt><dd className="font-medium">{shipping === 0 ? "Free" : money(shipping)}</dd></div>
-            <div className="flex justify-between gap-4 border-t border-neutral-300 pt-3 text-base font-bold"><dt>Total before discounts</dt><dd>{money(subtotal + shipping)}</dd></div>
+            <div className="flex justify-between gap-4"><dt>Shipping</dt><dd className="font-medium" data-testid="cart-shipping">{shipping === 0 ? "Free" : money(shipping)}</dd></div>
+            {quote?.shippingSource && shipping > 0 ? <p className="-mt-1 text-xs text-neutral-600">{SHIPPING_SOURCE_TEXT[quote.shippingSource] ?? ""}</p> : null}
+            {taxMode === "TABLE" ? (
+              <div className="flex justify-between gap-4"><dt>Sales tax{quote?.taxJurisdiction ? ` (${quote.taxJurisdiction.replace("US-", "")})` : ""}</dt><dd className="font-medium" data-testid="cart-tax">{quote?.taxStatus === "UNCONFIGURED" ? "Choose state" : money(taxCents)}</dd></div>
+            ) : null}
+            {taxMode === "STRIPE_TAX" ? (
+              <div className="flex justify-between gap-4"><dt>Sales tax</dt><dd className="font-medium" data-testid="cart-tax">Calculated at checkout</dd></div>
+            ) : null}
+            <div className="flex justify-between gap-4 border-t border-neutral-300 pt-3 text-base font-bold"><dt>Total before discounts</dt><dd>{money(subtotal + shipping + taxCents)}</dd></div>
           </dl>
+          {taxMode === "TABLE" ? (
+            <form method="get" className="flex items-end gap-2 text-sm">
+              <label className="block font-medium">Ship to state
+                <select name="state" defaultValue={state} className="mt-1 block h-11 rounded-lg border border-neutral-300 bg-white px-3 text-base">
+                  <option value="">Choose…</option>
+                  {US_STATES.map(([code, name]) => <option key={code} value={code}>{name}</option>)}
+                </select>
+              </label>
+              <button type="submit" className="inline-flex min-h-11 items-center rounded-full border border-neutral-400 px-4 text-sm font-semibold hover:border-neutral-900">Update tax</button>
+            </form>
+          ) : null}
           <p className="text-xs text-neutral-700">Free shipping applies to orders of {money(freeShippingThresholdCents)} or more.</p>
 
           <form action="/api/checkout" method="post" className="space-y-3 border-t border-neutral-300 pt-4">
@@ -85,6 +117,7 @@ export default async function CartPage() {
               <input name="coupon" maxLength={64} autoComplete="off" className="mt-1 h-11 w-full rounded-lg border border-neutral-300 bg-white px-3 text-base uppercase" />
             </label>
             <p className="text-xs text-neutral-700">Any discount is applied at payment. The final amount is shown on the Stripe payment page.</p>
+            {state ? <input type="hidden" name="state" value={state} /> : null}
             <button type="submit" className="btn-primary w-full">Checkout securely</button>
           </form>
           <p className="text-xs text-neutral-700">Payments are processed by Stripe.</p>

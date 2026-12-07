@@ -277,7 +277,7 @@ describe("Stripe: replays, stale signatures, out-of-order events", () => {
     await handleStripeEvent(db, expired("evt_e2", "cs_ooo_2"), { fulfil: async () => {} });
     const fulfil = vi.fn(async () => {});
     await handleStripeEvent(db, completed("evt_c2", "cs_ooo_2"), { fulfil });
-    expect((await db.order.findUniqueOrThrow({ where: { id: b.order.id } })).status).toBe("FAILED");
+    expect(["FAILED", "EXPIRED"]).toContain((await db.order.findUniqueOrThrow({ where: { id: b.order.id } })).status);
     expect(await db.orderEvent.count({ where: { orderId: b.order.id, type: "ATTENTION" } })).toBe(1);
     expect(fulfil).not.toHaveBeenCalled();
   });

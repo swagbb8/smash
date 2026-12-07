@@ -9,7 +9,11 @@ PORT="${1:-3100}"
 : "${DATABASE_URL:=$(grep -E '^DATABASE_URL=' .env | cut -d= -f2- | tr -d '"')}"
 : "${TEST_DATABASE_URL:=postgresql://smash:smash_dev@localhost:5432/smash_market_test?schema=public}"
 : "${ADMIN_PASSWORD:=test-admin-pass-123}"
-export DATABASE_URL TEST_DATABASE_URL ADMIN_PASSWORD
+# Production boot refuses to start without SECRETS_KEY (src/lib/ops/env.ts). Use the one in .env when present,
+# otherwise a throwaway key for this run only (credentials saved during the run are unreadable afterwards).
+: "${SECRETS_KEY:=$(grep -E '^SECRETS_KEY=' .env 2>/dev/null | cut -d= -f2- | tr -d '"')}"
+[ -n "$SECRETS_KEY" ] || SECRETS_KEY="$(node -e "console.log(require('crypto').randomBytes(32).toString('base64'))")"
+export DATABASE_URL TEST_DATABASE_URL ADMIN_PASSWORD SECRETS_KEY
 step() { printf '\n=== %s\n' "$1"; }
 
 if curl -sf -o /dev/null "http://localhost:$PORT/"; then

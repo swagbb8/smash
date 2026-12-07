@@ -1,4 +1,6 @@
 import { Prisma, type OrderStatus, type PrismaClient } from "@prisma/client";
+import { queueDelivered, queueShipped } from "../email/events";
+import { raiseOwnerAlert } from "../email/owner-alerts";
 import type { SupplierAdapter } from "../supplier/types";
 import { SupplierError } from "../supplier/types";
 import { canSubmitSupplierOrder, type ControlState } from "../commerce/controls";
@@ -109,6 +111,19 @@ export async function submitOrderToSuppliers(
   });
   if (!SUBMITTABLE.includes(order.status)) return [{ supplierCode: "-", outcome: "SKIPPED", reason: `order status ${order.status}` }];
 
+  // Compliance guard: never send a recalled, blocked or held product to a supplier. Orders not yet submitted are held for the owner.
+  if (order.status !== "SUBMITTED_TO_SUPPLIER") {
+    const unsafe = await db.product.findMany({
+      where: { id: { in: order.items.map((i) => i.productId) }, complianceStatus: { in: ["QUARANTINED", "BLOCKED"] } },
+      select: { title: true, complianceStatus: true },
+    });
+    if (unsafe.length) {
+      const msg = `compliance hold: ${unsafe.map((u) => `${u.title} (${u.complianceStatus.toLowerCase()})`).join(", ")}; review before fulfilling or refund the customer`;
+      await transitionOrder(db, orderId, "ON_HOLD", { type: "ON_HOLD", message: msg });
+      return [{ supplierCode: "-", outcome: "SKIPPED", reason: msg }];
+    }
+  }
+
   // Group lines by chosen supplier.
   type Line = { item: (typeof order.items)[number]; externalVariantId: string };
   const groups = new Map<string, { code: string; supplierId: string; lines: Line[]; cost: number; freight: number }>();
@@ -177,6 +192,11 @@ export async function submitOrderToSuppliers(
     if (!gate.allowed) {
       results.push({ supplierCode: g.code, outcome: "SKIPPED", reason: gate.reason });
       await recordOnce(db, orderId, "SUPPLIER_HELD", `${g.code}: ${gate.reason}`);
+      // A spending limit holding orders back needs the owner's approval to move; other holds (not authorised yet) are routine.
+      if (gate.reason.startsWith("exceeds")) {
+        const day = now.toISOString().slice(0, 10);
+        await raiseOwnerAlert(db, { kind: "spend.limit", dedupeKey: `spend.limit:${g.code}:${gate.reason}:${day}`, subject: "Spending limit reached: orders are on hold", message: `A ${g.code} order was held because it ${gate.reason}. Held orders wait for you: raise the limit in Settings or approve them. Latest held order id: ${orderId}.` }, now);
+      }
       continue;
     }
     if (!adapter) {
@@ -353,12 +373,15 @@ export async function syncTracking(db: PrismaClient, adapters: Map<string, Suppl
           },
         });
         if (!shipped) return;
-        const current = await tx.order.findUniqueOrThrow({ where: { id: so.orderId }, select: { status: true } });
+        const current = await tx.order.findUniqueOrThrow({ where: { id: so.orderId }, select: { status: true, email: true } });
+        // One "shipped" email per supplier shipment, keyed by the shipment, so repeated polls never repeat it.
+        if (so.status !== "SHIPPED") await queueShipped(tx, { orderId: so.orderId, supplierOrderId: so.id, email: current.email });
         const notYetShipped = await tx.supplierOrder.count({ where: { orderId: so.orderId, status: { notIn: ["SHIPPED", "CANCELLED"] } } });
         const target: OrderStatus = notYetShipped > 0 ? "PARTIALLY_SHIPPED" : t.status === "DELIVERED" ? "DELIVERED" : "SHIPPED";
         // Tracking can lag behind an owner refund or a later state. Skip any move the state machine refuses.
         if (current.status === target || !canTransition(current.status, target)) return;
-        await transitionOrder(tx, so.orderId, target, { type: "SHIPPED", message: `${so.supplier.code} tracking ${t.trackingNumber ?? "pending"}` });
+        const moved = await transitionOrder(tx, so.orderId, target, { type: "SHIPPED", message: `${so.supplier.code} tracking ${t.trackingNumber ?? "pending"}` });
+        if (moved.changed && target === "DELIVERED") await queueDelivered(tx, { orderId: so.orderId, email: current.email });
       });
       report.updated++;
     } catch (e) {

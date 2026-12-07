@@ -11,6 +11,6 @@ export default defineConfig({
     environment: "node",
     fileParallelism: false,
     testTimeout: 20000,
-    env: { DATABASE_URL: testUrl, TEST_DATABASE_URL: testUrl, SECRETS_KEY: Buffer.alloc(32, 7).toString("base64") },
+    env: { RECALL_FEEDS: "off", DATABASE_URL: testUrl, TEST_DATABASE_URL: testUrl, SECRETS_KEY: Buffer.alloc(32, 7).toString("base64") },
   },
 });

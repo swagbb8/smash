@@ -27,6 +27,13 @@ export interface FeedMapping {
   brandField?: string;
   restrictedField?: string; // truthy value = restricted
   recalledField?: string;
+  // Product-safety columns (optional). Ingestible products without them are held by the compliance gate.
+  upcField?: string;
+  ingredientsField?: string;
+  allergensField?: string; // comma or semicolon separated; an empty cell is NOT taken as "no allergens"
+  netQuantityField?: string;
+  manufacturerField?: string;
+  caffeineMgField?: string;
   listField?: string;   // JSON: path to the array, e.g. "data.items". XML: repeated item tag, e.g. "item"
   groupField?: string;  // rows sharing this value become variants of ONE product (parent id / handle)
   optionFields?: string[]; // columns joined into the variant label, e.g. ["color", "size"]
@@ -118,6 +125,19 @@ function imagesOf(r: Record<string, string>, m: FeedMapping): string[] {
 }
 
 /** Converts feed rows to supplier products. Rows missing an id, title or valid price are skipped and counted. */
+function complianceOf(r: Record<string, string>, m: FeedMapping): SupplierProductDetail["compliance"] {
+  const get = (k?: string) => (k ? (r[k] ?? "").trim() : "");
+  const c: NonNullable<SupplierProductDetail["compliance"]> = {};
+  if (get(m.upcField)) c.upc = get(m.upcField);
+  if (get(m.ingredientsField)) c.ingredients = get(m.ingredientsField);
+  if (get(m.allergensField)) c.allergens = get(m.allergensField).split(/[;,]/).map((x) => x.trim()).filter(Boolean);
+  if (get(m.netQuantityField)) c.netQuantity = get(m.netQuantityField);
+  if (get(m.manufacturerField)) c.manufacturer = get(m.manufacturerField);
+  const caf = get(m.caffeineMgField);
+  if (caf && Number.isFinite(Number(caf))) c.caffeineMg = Number(caf);
+  return Object.keys(c).length ? c : undefined;
+}
+
 export function rowsToProducts(rows: Record<string, string>[], m: FeedMapping) {
   const products: SupplierProductDetail[] = [];
   const byGroup = new Map<string, SupplierProductDetail>();
@@ -158,6 +178,7 @@ export function rowsToProducts(rows: Record<string, string>[], m: FeedMapping) {
       variants: [variant],
       restricted: m.restrictedField ? truthy(r[m.restrictedField]) : false,
       recalled: m.recalledField ? truthy(r[m.recalledField]) : false,
+      compliance: complianceOf(r, m),
     };
     if (groupKey) byGroup.set(groupKey, p);
     products.push(p);

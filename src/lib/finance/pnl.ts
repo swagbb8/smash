@@ -118,7 +118,7 @@ export async function loadMonthlyPnl(db: PrismaClient, through: Date = new Date(
   ]);
   const pnlOrders: PnlOrder[] = orders.map((o) => {
     const a = actualOrderProfit({
-      revenueCents: o.totalCents,
+      revenueCents: o.totalCents - o.taxCents, // tax collected is not revenue
       refundedCents: o.refundedCents,
       supplierOrders: o.supplierOrders,
       stripeFeeCents: o.profit?.stripeFeeCents ?? null,

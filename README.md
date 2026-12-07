@@ -108,6 +108,8 @@ prisma/schema.prisma         PostgreSQL schema (products, variants, listings, or
 
 ## Deployment (not done)
 
+Full runbook, cost plan, backups and monitoring: `docs/deploy/` (COST_PLAN.md, DEPLOY.md, BACKUPS.md, MONITORING.md). Guided owner setup: `/admin/setup`. Health: `/api/health`, `/api/ready`. Production boot refuses unsafe configuration (live Stripe key without `ALLOW_LIVE_STRIPE=true`, missing `SECRETS_KEY`, weak admin password). The short list below predates that.
+
 Do not deploy until you have reviewed the test-mode flow end to end.
 
 1. Create a hosted PostgreSQL database and set `DATABASE_URL`.
@@ -129,8 +131,30 @@ The app is a standard Next.js app and can be hosted on Netlify, which you use fo
 - Pricing policy is edited in code (`DEFAULT_POLICY`), not in the dashboard yet.
 - Refunds use the Stripe refund API and are not tested against a live Stripe account. Test them with `stripe trigger` once keys are set.
 - Shipping address for supplier orders is taken from Stripe Checkout and is not validated before submission.
-- Tax: no tax calculation. Add Stripe Tax or your own rules before launch.
+- Tax: three modes, chosen in Admin > Shipping & tax: off (default), your own state rate table (no rates are pre-filled), or Stripe Tax (needs Stripe Tax enabled in your Stripe account; untested against live Stripe). Confirm rates and registrations with a tax professional before launch.
+- Shipping: weight tiers and supplier freight replace the flat $5.99 only where weight and freight data exist; shipping weight is stored only for variants imported after this change.
+- Returns, cancellations, supplier claims and the support inbox are in Admin (Returns & cancellations, Supplier claims, Support inbox). Replies are recorded but not emailed until the notifications worker connects `setSupportNotifier`. Refunds remain Stripe test mode only.
 
+
+## Compliance (engineering controls, not legal advice)
+
+Every product passes a compliance evaluation before it can be sold; `Product.complianceStatus` must be `CLEARED`
+(checked by the storefront visibility rule, the publish button and fulfilment). See [docs/compliance/README.md](docs/compliance/README.md).
+
+- **Departments**: 15 departments with subcategories, seeded by `seedTaxonomy()` (run by `scripts/seed.ts`). Supplier
+  categories map through built-in aliases or the owner's mapping; unknown ones wait in the unmapped queue
+  (/admin/compliance/categories) and their products are held.
+- **Ingestible gate**: food, supplements, energy drinks and pet food need ingredients, allergens, a facts panel, net
+  quantity, manufacturer/importer, the supplement disclaimer, a caffeine statement and a reviewed age flag. Missing data
+  holds the product in the review queue (/admin/compliance).
+- **Never-sell list**: weapons, ammunition, tobacco/vape, alcohol, prescription drugs, SARMs and unapproved drug
+  ingredients, disease claims and recall flags are hard blocks; counterfeit/brand/knife/hazmat/medical-device terms need
+  an audited owner override.
+- **Recalls**: job `recalls` reads openFDA food/drug/device enforcement and CPSC recalls, quarantines matches and
+  notifies the owner. Optional `OPENFDA_API_KEY` raises the openFDA daily limit. `RECALL_FEEDS=off` disables live calls
+  (the test config sets it).
+- **Owner / legal actions**: [docs/compliance/OWNER_LEGAL_REVIEW.md](docs/compliance/OWNER_LEGAL_REVIEW.md);
+  tax plan: [docs/compliance/TAX_INTEGRATION.md](docs/compliance/TAX_INTEGRATION.md).
 
 ## Automation (24/7, no browser or Claude needed)
 
@@ -170,6 +194,42 @@ npm run worker                      # foreground; Ctrl-C or SIGTERM finishes run
 | `all` | Runs each job once, same skips |
 
 Duplicate or overlapping triggers are harmless (the lease skips them). Examples: `deploy/cron/github-actions.yml`, `deploy/cron/netlify-scheduled-function.ts.example`, `deploy/cron/vercel.json` (Vercel Cron sends `GET` with the bearer token automatically when `CRON_SECRET` is set). Generate a secret with `openssl rand -hex 32`. Serverless functions have time limits, so large first-time catalogue imports are slow there; an always-on worker is better for that.
+
+## Email and notifications
+
+**Nothing is sent by default.** The provider is the *dev outbox*: every message is rendered and stored in the
+`EmailMessage` table, and you read it at Admin > Email > Outbox. No email leaves the server until you pick Resend
+or Postmark, save a key, and tick "Authorise LIVE sending" in Admin > Email.
+
+- **Outbox.** Business events write one outbox row, never send inline: order confirmation (inside the
+  payment transaction), late payment, shipped (one per supplier shipment), delivered, refund issued, cancellation
+  (hooked in `transitionOrder`), subscription started/paused/resumed/cancelled, welcome, email verification,
+  password reset and password changed. Rows are unique per template + event + recipient, so replays queue nothing new.
+- **Delivery job** (`email`, every minute; also `POST /api/cron?mode=email`). Leased claims (`FOR UPDATE SKIP LOCKED`),
+  render from fresh data, retry with backoff (1 min doubling, 6 attempts) then DEAD (requeue from the admin page).
+  Runs during an emergency shutdown, because receipts and password resets are not supplier spending.
+- **Suppression.** Hard bounces, complaints and manual blocks stop all mail to an address; an unsubscribe stops
+  only non-transactional mail (welcome). Signed unsubscribe links, `List-Unsubscribe` + one-click POST.
+  Bounce webhooks: `/api/email/webhooks/resend` (Svix signature) and `/api/email/webhooks/postmark` (basic auth).
+- **Templates** (`src/lib/email/templates.ts`): branded from `src/config/brand.ts`, table layout, dark-mode
+  styles, plain-text twin, no images, pixels or tracked links (Postmark tracking is switched off per message;
+  Resend tracking is a domain setting you must leave off).
+- **Password reset and verification.** 256-bit single-use tokens, stored as SHA-256, reset expires in 1 hour,
+  verification in 48 hours; same answer for unknown addresses; 3 requests per hour per address, 10 per IP,
+  20 wrong tokens per IP per 15 minutes. A reset signs out every session. Secret links are scrubbed from the
+  outbox after sending through a real provider, and after 24 hours in the dev outbox.
+- **Owner alerts.** Set the owner alert address in Admin > Email. Alerts of severity *needs attention* (dead job,
+  failed order, spending limit holding orders, products hidden as unprofitable, recall, worker down for 15+
+  minutes, undeliverable customer email, supplier submission out of retries) get one email per alert key per 6
+  hours at most. Warnings go into one daily digest (after 14:00 UTC). The automation hook is
+  `queueOwnerAlert(alert)` in `src/lib/automation/owner-notify.ts`. Worker-down detection only works if something
+  other than the worker also triggers the email job (the cron endpoint), because a dead worker cannot report itself.
+- **Setup wizard.** `EMAIL_PROVIDER`, `EMAIL_API_KEY` and `EMAIL_FROM` (from the wizard or the host) fill in
+  whatever Admin > Email leaves unset. They never switch on live sending alone.
+
+**Resend and Postmark adapters are written from their official API docs and are not tested against the live
+services** (only against fakes). Before going live: verify your sending domain with the provider (SPF and
+DKIM records, plus a DMARC record), send yourself a test, and configure the bounce webhook.
 
 ## Browser tests
 

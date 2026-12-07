@@ -1,6 +1,9 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
+import { queueShipped } from "../../email/events";
 import type { PrismaClient } from "@prisma/client";
 import type { CJClient } from "./client";
+import { retryDelayMs } from "../../automation/backoff";
+import { createCancellationRequest } from "../../returns/cancellation";
 
 /**
  * CJ webhook support.
@@ -58,6 +61,26 @@ export async function handleCJMessage(db: PrismaClient, msg: CJMessage): Promise
     throw e;
   }
   try {
+    return await applyCJMessage(db, msg);
+  } catch (e) {
+    await db.webhookEvent.updateMany({
+      where: { source: "cj", messageId: msg.messageId },
+      data: { status: "FAILED", error: (e as Error).message.slice(0, 500), attempts: 1, nextAttemptAt: new Date(Date.now() + retryDelayMs(1, CJ_RETRY_BASE_MS, CJ_RETRY_CAP_MS)) },
+    });
+    return { status: "FAILED", detail: (e as Error).message };
+  }
+}
+
+export const MAX_CJ_ATTEMPTS = 6;
+export const CJ_RETRY_BASE_MS = 60_000;
+export const CJ_RETRY_CAP_MS = 60 * 60_000;
+
+/**
+ * Applies one stored message and marks its WebhookEvent. Throws on failure so the caller can record FAILED.
+ * Every effect is idempotent, so re-running after a partial failure is safe.
+ */
+export async function applyCJMessage(db: PrismaClient, msg: CJMessage): Promise<CJHandleResult> {
+  {
     const p = (msg.params ?? {}) as Record<string, unknown>;
     if (msg.type === "LOGISTIC") {
       const cjOrderId = String(p.orderId ?? "");
@@ -76,6 +99,10 @@ export async function handleCJMessage(db: PrismaClient, msg: CJMessage): Promise
       if (trackingNumber) {
         await db.supplierOrder.update({ where: { id: so.id }, data: { status: "SHIPPED" } });
         await db.order.updateMany({ where: { id: so.orderId, status: { in: ["SUBMITTED_TO_SUPPLIER", "PAID", "PARTIALLY_SHIPPED"] } }, data: { status: "SHIPPED" } });
+        if (so.status !== "SHIPPED") {
+          const o = await db.order.findUnique({ where: { id: so.orderId }, select: { email: true } });
+          if (o) await queueShipped(db, { orderId: so.orderId, supplierOrderId: so.id, email: o.email }).catch((e) => console.error("shipped email not queued:", (e as Error).message));
+        }
       }
       return await markEvent(db, msg.messageId, "PROCESSED");
     }
@@ -84,6 +111,13 @@ export async function handleCJMessage(db: PrismaClient, msg: CJMessage): Promise
       const so = cjOrderId ? await db.supplierOrder.findFirst({ where: { externalOrderId: cjOrderId, supplier: { code: "cj" } } }) : null;
       if (so) {
         await db.orderEvent.create({ data: { orderId: so.orderId, type: "SUPPLIER_STATUS", message: `CJ order status ${String(p.orderStatus ?? "?")}` } });
+        if (/^cancel+ed$/i.test(String(p.orderStatus ?? "")) && so.status !== "SHIPPED" && so.status !== "CANCELLED") {
+          // CJ cancelled an order we placed: stop treating it as live and queue a supplier-side cancellation
+          // request so the customer is refunded (automatically only if the owner policy allows it).
+          await db.supplierOrder.update({ where: { id: so.id }, data: { status: "CANCELLED", flaggedAt: new Date() } });
+          await db.orderEvent.create({ data: { orderId: so.orderId, type: "ATTENTION", message: "CJ cancelled this supplier order; the customer needs a refund or a re-order" } });
+          await createCancellationRequest(db, so.orderId, { source: "SUPPLIER", reason: "supplier cancelled the order" });
+        }
         if (typeof p.trackNumber === "string" && p.trackNumber) {
           await db.supplierOrder.update({ where: { id: so.id }, data: { trackingNumber: p.trackNumber } });
         }
@@ -99,10 +133,33 @@ export async function handleCJMessage(db: PrismaClient, msg: CJMessage): Promise
       return await markEvent(db, msg.messageId, "PROCESSED");
     }
     return await markEvent(db, msg.messageId, "IGNORED", `unhandled type ${msg.type}`);
-  } catch (e) {
-    await db.webhookEvent.updateMany({ where: { source: "cj", messageId: msg.messageId }, data: { status: "FAILED", error: (e as Error).message } });
-    return { status: "FAILED", detail: (e as Error).message };
   }
+}
+
+/**
+ * Worker sweep: CJ never redelivers, so a FAILED message would be lost. Re-applies failed messages with
+ * exponential backoff until MAX_CJ_ATTEMPTS, after which the row stays FAILED for the owner to see.
+ */
+export async function reprocessFailedCJEvents(db: PrismaClient, now = new Date()) {
+  const due = await db.webhookEvent.findMany({
+    where: { source: "cj", status: "FAILED", attempts: { lt: MAX_CJ_ATTEMPTS }, OR: [{ nextAttemptAt: null }, { nextAttemptAt: { lte: now } }] },
+    orderBy: { receivedAt: "asc" },
+    take: 50,
+  });
+  const report = { attempted: 0, processed: 0, failed: 0, exhausted: await db.webhookEvent.count({ where: { source: "cj", status: "FAILED", attempts: { gte: MAX_CJ_ATTEMPTS } } }) };
+  for (const row of due) {
+    const claim = await db.webhookEvent.updateMany({ where: { id: row.id, status: "FAILED", attempts: row.attempts }, data: { status: "PROCESSING", attempts: { increment: 1 }, lockedUntil: new Date(now.getTime() + 60_000) } });
+    if (claim.count !== 1) continue;
+    report.attempted++;
+    try {
+      await applyCJMessage(db, row.payload as unknown as CJMessage);
+      report.processed++;
+    } catch (e) {
+      report.failed++;
+      await db.webhookEvent.update({ where: { id: row.id }, data: { status: "FAILED", error: (e as Error).message.slice(0, 500), lockedUntil: null, nextAttemptAt: new Date(now.getTime() + retryDelayMs(row.attempts + 1, CJ_RETRY_BASE_MS, CJ_RETRY_CAP_MS)) } });
+    }
+  }
+  return report;
 }
 
 async function markEvent(db: PrismaClient, messageId: string, status: "PROCESSED" | "IGNORED", error?: string): Promise<CJHandleResult> {

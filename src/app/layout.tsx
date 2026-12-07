@@ -1,17 +1,28 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import Link from "next/link";
 import "./globals.css";
 import { brand } from "@/config/brand";
 import { STOREFRONT_CATEGORIES } from "@/config/categories";
 import { db } from "@/lib/db";
 import { readVisitorId as visitorId } from "@/lib/visitor";
+import ServiceWorkerRegister from "@/components/ServiceWorkerRegister";
 
 export const metadata: Metadata = {
   title: { default: brand.name, template: `%s · ${brand.name}` },
   description: brand.tagline,
+  applicationName: brand.name,
+  manifest: "/manifest.webmanifest",
+  icons: { icon: [{ url: "/icons/icon-192.png", sizes: "192x192", type: "image/png" }, { url: "/icons/icon.svg", type: "image/svg+xml" }], apple: [{ url: "/icons/apple-touch-icon.png", sizes: "180x180" }] },
+  appleWebApp: { capable: true, title: brand.name, statusBarStyle: "default" },
 };
 
-const POLICY_LINKS = [["/policies/shipping", "Shipping"], ["/policies/returns", "Returns"], ["/policies/privacy", "Privacy"], ["/policies/terms", "Terms"]] as const;
+export const viewport: Viewport = {
+  width: "device-width",
+  initialScale: 1,
+  themeColor: brand.colors.primary,
+};
+
+const POLICY_LINKS = [["/policies/shipping", "Shipping"], ["/policies/returns", "Returns"], ["/policies/privacy", "Privacy"], ["/policies/terms", "Terms"], ["/product-safety", "Product safety"]] as const;
 
 const linkClass = "min-h-11 items-center rounded-md px-2 text-sm font-medium text-neutral-800 hover:text-neutral-900 hover:underline";
 
@@ -29,6 +40,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
   return (
     <html lang="en">
       <body style={brandStyle} className="min-h-screen bg-white text-neutral-900 antialiased">
+        <ServiceWorkerRegister />
         <a href="#main" className="sr-only focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-50 focus:rounded-md focus:bg-white focus:px-4 focus:py-3 focus:text-sm focus:font-semibold focus:shadow-lg">
           Skip to content
         </a>
@@ -93,7 +105,8 @@ export default async function RootLayout({ children }: { children: React.ReactNo
             <nav aria-label="Help" className="flex flex-col items-start">
               <p className="mb-1 font-semibold text-neutral-900">Help</p>
               <Link href="/track" className={`${linkClass} -ml-2 flex`}>Order tracking</Link>
-              <a href={`mailto:${brand.supportEmail}`} className={`${linkClass} -ml-2 flex`}>Contact {brand.supportEmail}</a>
+              <Link href="/contact" className={`${linkClass} -ml-2 flex`}>Contact us</Link>
+              <a href={`mailto:${brand.supportEmail}`} className={`${linkClass} -ml-2 flex`}>{brand.supportEmail}</a>
             </nav>
             <nav aria-label="Policies" className="flex flex-col items-start">
               <p className="mb-1 font-semibold text-neutral-900">Policies</p>

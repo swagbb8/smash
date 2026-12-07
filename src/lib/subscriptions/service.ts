@@ -1,5 +1,6 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { sellableVariantWhere } from "../storefront/visibility";
+import { queueSubscriptionNotice } from "../email/events";
 import {
   SUBSCRIPTION_CONSENT_VERSION,
   consentText,
@@ -67,6 +68,7 @@ export async function createSubscription(db: PrismaClient, input: CreateSubscrip
     },
     select: { id: true },
   });
+  await queueSubscriptionNotice(db, { subscriptionId: created.id, email: input.customerEmail, event: "STARTED", at: now }).catch((e) => console.error("subscription email not queued:", (e as Error).message));
   return { ok: true, subscriptionId: created.id };
 }
 
@@ -102,6 +104,11 @@ export async function changeSubscription(
     data,
   });
   if (r.count !== 1) return { ok: false, error: "This subscription changed in another window. Reload and try again." };
+  const owner = await db.customer.findUnique({ where: { id: sub.customerId }, select: { email: true } });
+  if (owner) {
+    const event = t.status === "PAUSED" ? "PAUSED" : t.status === "CANCELLED" ? "CANCELLED" : "RESUMED";
+    await queueSubscriptionNotice(db, { subscriptionId: sub.id, email: owner.email, event, at: now }).catch((e) => console.error("subscription email not queued:", (e as Error).message));
+  }
   return { ok: true, status: t.status };
 }
 

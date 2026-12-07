@@ -1,0 +1,76 @@
+{
+ "meta": {
+  "recorded_from": "https://api.fda.gov/device/enforcement.json?limit=3&search=report_date:[20241001+TO+20241231]",
+  "recorded_on": "2026-12-06",
+  "results": {
+   "skip": 0,
+   "limit": 3,
+   "total": 839
+  },
+  "last_updated": "2026-11-25"
+ },
+ "results": [
+  {
+   "status": "Ongoing",
+   "city": "Berkeley",
+   "state": "CA",
+   "country": "United States",
+   "classification": "Class II",
+   "openfda": {},
+   "product_type": "Devices",
+   "event_id": "95461",
+   "recalling_firm": "Enchroma Inc",
+   "voluntary_mandated": "Voluntary: Firm initiated",
+   "initial_firm_notification": "Letter",
+   "recall_number": "Z-0488-2025",
+   "product_description": "EnChroma Safety Glasses with Rx Indoor Universal Lenses:  Martinez Cx1 Indoor Rx, SKU: Cx.PC.IN.MTZ.BK.Rx;  Summit Indoor Rx, Cx.PC.IN.SUM.BK.Rx;  Martinez Black Cx Rx, Cx-3.PC.PT.MTZ.BK.Rx",
+   "reason_for_recall": "Safety glasses with Rx indoor universal lenses fail to meet high impact safety specifications, which may not provide adequate protection against impact, posing a risk of eye injury.",
+   "recall_initiation_date": "20240906",
+   "center_classification_date": "20241119",
+   "report_date": "20241127",
+   "code_info": "Order Numbers: #S166556, #S165570, #S166008, #S166145, #S166935, #S167024, #S168061, #S168409, #S168462, #S169061, #S169266, #S170297, #S170428, #S170496, #S171343, #S172249, #S172993, #S173215, #S173512, #S173548, #S173619, #S173729, #S173920, #S174701, #S174818, #S175254, #S175453, #S175681, #S175744, #S176183, #S176257, #S176715, s175356, s163884, #S163421, #s164055, s164308, s164426, s165796, s164324, s162314, s160669, s160666, s159817, s161084, #s160752, ecp11546,#ECP11807, #ECP11063, ecp11867, ecp10693, s166343, s174985"
+  },
+  {
+   "status": "Ongoing",
+   "city": "Tonsley",
+   "state": "",
+   "country": "Australia",
+   "classification": "Class II",
+   "openfda": {},
+   "product_type": "Devices",
+   "event_id": "95617",
+   "recalling_firm": "Micro-X Ltd.",
+   "voluntary_mandated": "Voluntary: Firm initiated",
+   "initial_firm_notification": "Letter",
+   "recall_number": "Z-0665-2025",
+   "product_description": "MICRO-X Rover Mobile X-ray System, # MXU-RV35;  MICRO-X Rover Mobile X-ray System, # MXU-RV71",
+   "reason_for_recall": "Mobile x-ray system can report and deliver a lower post-exposure mAs value than what set by the operator.",
+   "recall_initiation_date": "20231128",
+   "center_classification_date": "20241212",
+   "report_date": "20241218",
+   "code_info": "MXU-RV35 UDI-DI: 9357123000037 and MXU-RV71 UDI-DI: 935712300005 using Control Board PCBA, 12425-03 (or earlier).          Serial Numbers: MSN00334, MSN00348, MSN00349, MSN00351, MSN00352, MSN00361, MSN00364, MSN00365,MSN00382, MSN00383, MSN00384, MSN00385, MSN00386, MSN00387, MSN00388, MSN00390, MSN00391, MSN00395",
+   "more_code_info": ""
+  },
+  {
+   "status": "Ongoing",
+   "city": "Deerfield",
+   "state": "IL",
+   "country": "United States",
+   "classification": "Class II",
+   "openfda": {},
+   "product_type": "Devices",
+   "event_id": "95524",
+   "recalling_firm": "Baxter Healthcare Corporation",
+   "voluntary_mandated": "Voluntary: Firm initiated",
+   "initial_firm_notification": "Letter",
+   "recall_number": "Z-0560-2025",
+   "product_description": "Baxter MiniCap Extended Life PD Transfer Set with Twist Clamp,  Part Number 5C4482EJ; use in Peritoneal Dialysis",
+   "reason_for_recall": "There has been an increase in the number of complaints related to the separation of the female connector from the main body of the transfer set.",
+   "recall_initiation_date": "20241023",
+   "center_classification_date": "20241127",
+   "report_date": "20241204",
+   "code_info": "UDI/DI 00085412489643, Lot/Serial Numbers:  H24C19063, H24G22092, H24G25061",
+   "more_code_info": ""
+  }
+ ]
+}

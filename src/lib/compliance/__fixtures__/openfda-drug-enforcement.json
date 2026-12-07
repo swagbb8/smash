@@ -1,0 +1,249 @@
+{
+ "meta": {
+  "recorded_from": "https://api.fda.gov/drug/enforcement.json?limit=3&search=report_date:[20241001+TO+20241231]",
+  "recorded_on": "2026-12-06",
+  "results": {
+   "skip": 0,
+   "limit": 3,
+   "total": 163
+  },
+  "last_updated": "2026-11-25"
+ },
+ "results": [
+  {
+   "status": "Ongoing",
+   "city": "Cranford",
+   "state": "NJ",
+   "country": "United States",
+   "classification": "Class II",
+   "openfda": {
+    "application_number": [
+     "ANDA214019"
+    ],
+    "brand_name": [
+     "DAPSONE"
+    ],
+    "generic_name": [
+     "DAPSONE"
+    ],
+    "manufacturer_name": [
+     "Viona Pharmaceuticals Inc"
+    ],
+    "product_ndc": [
+     "72578-094"
+    ],
+    "product_type": [
+     "HUMAN PRESCRIPTION DRUG"
+    ],
+    "route": [
+     "TOPICAL"
+    ],
+    "substance_name": [
+     "DAPSONE"
+    ],
+    "rxcui": [
+     "1741905"
+    ],
+    "spl_id": [
+     "fbed711e-945e-46aa-8883-fee0b7604485"
+    ],
+    "spl_set_id": [
+     "30867c69-cf3c-4360-8e56-db96e0b0c3ab"
+    ],
+    "package_ndc": [
+     "72578-094-01",
+     "72578-094-02",
+     "72578-094-03"
+    ],
+    "is_original_packager": [
+     true
+    ],
+    "nui": [
+     "N0000175881",
+     "M0020791"
+    ],
+    "pharm_class_epc": [
+     "Sulfone [EPC]"
+    ],
+    "pharm_class_cs": [
+     "Sulfones [CS]"
+    ],
+    "unii": [
+     "8W5C518302"
+    ]
+   },
+   "product_type": "Drugs",
+   "event_id": "95650",
+   "recalling_firm": "VIONA PHARMACEUTICALS INC",
+   "voluntary_mandated": "Voluntary: Firm initiated",
+   "initial_firm_notification": "Letter",
+   "recall_number": "D-0038-2025",
+   "product_description": "Dapsone Gel 7.5%, 60 gram pump, Rx Only, Manufactured by: Zydus Lifesciences Ltd., Ahmedabad, India, Distributed by: Viona Pharmaceuticals Inc., Cranford, NJ 07016, NDC 72578-094-02.",
+   "reason_for_recall": "Crystallization",
+   "recall_initiation_date": "20241029",
+   "center_classification_date": "20241105",
+   "report_date": "20241113",
+   "code_info": "Lots T401151, Exp, 06/30/2026; T400806, Exp 03/31/2026",
+   "more_code_info": ""
+  },
+  {
+   "status": "Terminated",
+   "city": "Gibbstown",
+   "state": "NJ",
+   "country": "United States",
+   "classification": "Class II",
+   "openfda": {
+    "application_number": [
+     "M022"
+    ],
+    "brand_name": [
+     "GELATO TOPICAL ANESTHETIC"
+    ],
+    "generic_name": [
+     "BENZOCAINE"
+    ],
+    "manufacturer_name": [
+     "Mycone Dental Supply Co., Inc DBA Keystone Industries and Deepak Products Inc"
+    ],
+    "product_ndc": [
+     "68400-352"
+    ],
+    "product_type": [
+     "HUMAN OTC DRUG"
+    ],
+    "route": [
+     "DENTAL"
+    ],
+    "substance_name": [
+     "BENZOCAINE"
+    ],
+    "rxcui": [
+     "238910",
+     "727988"
+    ],
+    "spl_id": [
+     "0bf1220f-a6ad-8a62-e063-6394a90af47e"
+    ],
+    "spl_set_id": [
+     "1f8431bb-f33c-4fd8-9472-9b59ffb5f18e"
+    ],
+    "package_ndc": [
+     "68400-352-30"
+    ],
+    "is_original_packager": [
+     true
+    ],
+    "nui": [
+     "N0000185508",
+     "N0000175629",
+     "N0000184306",
+     "M0000728"
+    ],
+    "pharm_class_epc": [
+     "Standardized Chemical Allergen [EPC]"
+    ],
+    "pharm_class_pe": [
+     "Increased Histamine Release [PE]",
+     "Cell-mediated Immunity [PE]"
+    ],
+    "pharm_class_cs": [
+     "Allergens [CS]"
+    ],
+    "unii": [
+     "U3RSY48JW5"
+    ]
+   },
+   "product_type": "Drugs",
+   "event_id": "95854",
+   "recalling_firm": "Keystone Industries",
+   "voluntary_mandated": "Voluntary: Firm initiated",
+   "initial_firm_notification": "E-Mail",
+   "recall_number": "D-0137-2025",
+   "product_description": "Gelato, Benzocaine 20% Topical Gel Anesthetic Gel, Net Wt. 1 oz. (30ml), Manufactured by Keystone Industries 480 S. Democrat Rd., Gibbstown, NJ 08027, NDC# 68400-352-30.",
+   "reason_for_recall": "CGMP deviations: the bulk product was rejected by the Quality Unit after routine inspection of the mixing vessel showed scratches on the sides and bottom of the mixing vessel. Product was to be rejected but was inadvertently released and shipped to customers.",
+   "recall_initiation_date": "20241114",
+   "center_classification_date": "20241213",
+   "termination_date": "20260423",
+   "report_date": "20241225",
+   "code_info": "Lot: BNZ-001646, Exp Date: 11/26/2026, Keystone item No. 03-02319",
+   "more_code_info": ""
+  },
+  {
+   "status": "Ongoing",
+   "city": "Quzhou",
+   "state": "",
+   "country": "China",
+   "classification": "Class II",
+   "openfda": {
+    "application_number": [
+     "M003"
+    ],
+    "brand_name": [
+     "FIRST AID ANTISEPTIC"
+    ],
+    "generic_name": [
+     "POVIDONE-IODINE"
+    ],
+    "manufacturer_name": [
+     "Rugby Laboratories"
+    ],
+    "product_ndc": [
+     "0536-1271"
+    ],
+    "product_type": [
+     "HUMAN OTC DRUG"
+    ],
+    "route": [
+     "TOPICAL"
+    ],
+    "substance_name": [
+     "POVIDONE-IODINE"
+    ],
+    "rxcui": [
+     "312563"
+    ],
+    "spl_id": [
+     "38911ca2-7c18-5096-e063-6394a90a6121"
+    ],
+    "spl_set_id": [
+     "b2bcb69e-8ffb-23ee-e053-2995a90aee21"
+    ],
+    "package_ndc": [
+     "0536-1271-80"
+    ],
+    "is_original_packager": [
+     true
+    ],
+    "upc": [
+     "0305361271800"
+    ],
+    "nui": [
+     "N0000175486",
+     "M0011640"
+    ],
+    "pharm_class_epc": [
+     "Antiseptic [EPC]"
+    ],
+    "pharm_class_cs": [
+     "Iodine [CS]"
+    ],
+    "unii": [
+     "85H0HZU99M"
+    ]
+   },
+   "product_type": "Drugs",
+   "event_id": "95422",
+   "recalling_firm": "Zhejiang Jingwei Pharmaceutical Co., Ltd.",
+   "voluntary_mandated": "Voluntary: Firm initiated",
+   "initial_firm_notification": "Letter",
+   "recall_number": "D-0013-2025",
+   "product_description": "First Aid Antiseptic Ointment, Povidone Iodine USP 10%, Inactive Ingredients: mineral oil, petrolatum. NET Wt. 1 OZ (28.4 g) per tube, Distributed by: Rugby Laboratories, Indianapolis, IN 46268. Made in China. NDC:  0536-1271-80",
+   "reason_for_recall": "Incorrect/Undeclared Excipients: The inactive ingredients labeled on the product boxes and tubes are listed as \"mineral oil , petrolatum \". The inactive ingredients in the actual product are polyethylene glycol 400 , polyethylene glycol 4000.",
+   "recall_initiation_date": "20240911",
+   "center_classification_date": "20241017",
+   "report_date": "20241023",
+   "code_info": "Lot, expiry:   Lot 220901, Exp. 09/30/2024; Lot 230701, Exp. 07/31/2026; Lot 230301, Exp. 03/31/2026; Lot 230401, Exp. 04/30/2026; Lot 230501, Exp. 05/31/2026; Lot 230801, Exp. 08/31/2026; Lot 240301, Exp. 03/31/2027; Lot 240501, Exp. 04/30/2027.",
+   "more_code_info": ""
+  }
+ ]
+}

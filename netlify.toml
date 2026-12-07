@@ -1,0 +1,36 @@
+# Netlify configuration for the SMASH storefront (Next.js 16, App Router).
+# NOT DEPLOYED. Netlify detects Next.js and applies its runtime adapter automatically; no plugin line is needed.
+# Read docs/deploy/DEPLOY.md before connecting a site. Set secrets in Netlify's UI (Site configuration, Environment
+# variables), never in this file.
+
+[build]
+  # Prisma's client must be generated for the Lambda runtime. Migrations are NOT run here on purpose:
+  # run `npm run db:migrate` yourself against the production database (see docs/deploy/DEPLOY.md, step 4).
+  command = "npx prisma generate && npm run build"
+  publish = ".next"
+
+[build.environment]
+  NODE_VERSION = "22"
+  # Netlify's Next.js adapter builds without the Docker-only standalone output.
+  NEXT_TELEMETRY_DISABLED = "1"
+
+# Prisma's query engine binary must ship inside the function bundle.
+[functions]
+  node_bundler = "esbuild"
+  included_files = ["node_modules/.prisma/client/**", "node_modules/@prisma/client/**", "prisma/schema.prisma"]
+
+# Security headers and no-store rules are defined in next.config.ts (single source of truth), so they apply
+# on every host. Static assets get long-lived caching from Next.js itself.
+
+# Health endpoints should never be cached by the CDN.
+[[headers]]
+  for = "/api/*"
+  [headers.values]
+    Cache-Control = "no-store"
+
+# Context overrides. Only values that are safe to be public go here.
+[context.production.environment]
+  STORE_MODE = "production"
+
+[context.deploy-preview.environment]
+  STORE_MODE = "sandbox"

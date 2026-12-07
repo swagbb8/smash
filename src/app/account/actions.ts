@@ -7,6 +7,7 @@ import { db } from "@/lib/db";
 import { signUp, signIn } from "@/lib/accounts/service";
 import { startCustomerSession, endCustomerSession, currentCustomer } from "@/lib/accounts/session";
 import { clientIp } from "@/lib/security/request";
+import { requestEmailVerification, requestPasswordReset, resetPassword, verifyEmail } from "@/lib/accounts/tokens";
 import { createSubscription, changeSubscription } from "@/lib/subscriptions/service";
 import { isProductSlug } from "@/lib/storefront/recent";
 import { stripeMode } from "@/lib/payments/stripe";
@@ -72,4 +73,30 @@ export async function changeSubscriptionAction(formData: FormData) {
   });
   revalidatePath("/account");
   if (!r.ok) redirect(`/account?subError=${encodeURIComponent(r.error)}`);
+}
+
+export async function requestResetAction(formData: FormData) {
+  await requestPasswordReset(db, String(formData.get("email") ?? ""), { ip: clientIp(await headers()) });
+  redirect("/account/forgot?sent=1"); // same destination whether or not the address has an account
+}
+
+export async function resetPasswordAction(formData: FormData) {
+  const token = String(formData.get("token") ?? "");
+  const r = await resetPassword(db, token, String(formData.get("password") ?? ""), { ip: clientIp(await headers()) });
+  if (!r.ok) redirect(`/account/reset?token=${encodeURIComponent(token)}&error=${encodeURIComponent(r.error)}`);
+  redirect(`/account?notice=${encodeURIComponent("Password changed. Sign in with your new password.")}`);
+}
+
+export async function verifyEmailAction(formData: FormData) {
+  const token = String(formData.get("token") ?? "");
+  const r = await verifyEmail(db, token, { ip: clientIp(await headers()) });
+  if (!r.ok) redirect(`/account/verify?token=${encodeURIComponent(token)}&error=${encodeURIComponent(r.error)}`);
+  redirect(`/account?notice=${encodeURIComponent("Email confirmed. Thank you.")}`);
+}
+
+export async function resendVerificationAction() {
+  const customer = await currentCustomer(db);
+  if (!customer) redirect("/account");
+  await requestEmailVerification(db, customer.id);
+  redirect(`/account?notice=${encodeURIComponent("If your email is not confirmed yet, we sent a new link.")}`);
 }

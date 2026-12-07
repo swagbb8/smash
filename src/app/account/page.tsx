@@ -5,7 +5,7 @@ import { currentCustomer } from "@/lib/accounts/session";
 import { listSubscriptions } from "@/lib/subscriptions/service";
 import { readVisitorId } from "@/lib/visitor";
 import { sellableProductWhere } from "@/lib/storefront/visibility";
-import { signUpAction, signInAction, signOutAction, changeSubscriptionAction } from "./actions";
+import { signUpAction, signInAction, signOutAction, changeSubscriptionAction, resendVerificationAction } from "./actions";
 
 const STATUS_LABEL: Record<string, string> = { ACTIVE: "Active", PAUSED: "Paused", CANCELLED: "Cancelled" };
 
@@ -19,18 +19,20 @@ function SubscriptionButton({ subscriptionId, next, label, danger }: { subscript
   );
 }
 
-export default async function AccountPage({ searchParams }: { searchParams: Promise<{ error?: string; subError?: string; subscribed?: string }> }) {
+export default async function AccountPage({ searchParams }: { searchParams: Promise<{ error?: string; subError?: string; subscribed?: string; notice?: string }> }) {
   const sp = await searchParams;
   const customer = await currentCustomer(db);
   if (!customer) {
     return (
       <div className="mx-auto grid max-w-3xl gap-8 md:grid-cols-2">
         {sp.error ? <p className="col-span-full rounded bg-red-50 p-3 text-sm text-red-700">{sp.error}</p> : null}
+        {sp.notice ? <p role="status" className="col-span-full rounded bg-green-50 p-3 text-sm text-green-800">{sp.notice}</p> : null}
         <form action={signInAction} className="space-y-3 rounded-xl border p-6">
           <h1 className="text-xl font-bold">Sign in</h1>
           <input name="email" type="email" required autoComplete="email" placeholder="Email" className="w-full rounded border px-3 py-2" />
           <input name="password" type="password" required autoComplete="current-password" placeholder="Password" className="w-full rounded border px-3 py-2" />
           <button className="btn-primary w-full">Sign in</button>
+          <p className="text-sm"><Link href="/account/forgot" className="underline">Forgot your password?</Link></p>
         </form>
         <form action={signUpAction} className="space-y-3 rounded-xl border p-6">
           <h2 className="text-xl font-bold">Create account</h2>
@@ -58,6 +60,12 @@ export default async function AccountPage({ searchParams }: { searchParams: Prom
     : 0;
   return (
     <div className="space-y-8">
+      {sp.notice ? <p role="status" className="rounded bg-green-50 p-3 text-sm text-green-800">{sp.notice}</p> : null}
+      {!customer.emailVerified ? (
+        <form action={resendVerificationAction} className="flex flex-wrap items-center gap-3 rounded bg-amber-50 p-3 text-sm text-amber-900">
+          <span>Your email address is not confirmed yet.</span><button className="underline">Send me a confirmation link</button>
+        </form>
+      ) : null}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold">Hello{customer.name ? `, ${customer.name}` : ""}</h1>

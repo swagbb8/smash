@@ -1,7 +1,9 @@
 import type { PrismaClient } from "@prisma/client";
+import { raiseOwnerAlert } from "../email/owner-alerts";
 import type { SupplierAdapter } from "../supplier/types";
 import { evaluateEligibility } from "../commerce/catalog-rules";
 import { estimateNetProfitCents } from "../commerce/pricing";
+import { refreshProductCompliance } from "../compliance/evaluate";
 import { getPricingPolicy, type PricingPolicy } from "../commerce/policy";
 
 export interface SyncReport {
@@ -9,6 +11,8 @@ export interface SyncReport {
   checked: number;
   unpublished: number;
   repriced: number;
+  /** Listings whose product is held, blocked or quarantined by compliance (not an error; the product is just not sellable). */
+  held?: number;
   errors: string[];
 }
 
@@ -109,9 +113,20 @@ async function syncBatch(db: PrismaClient, adapter: SupplierAdapter, policy: Pri
         where: { id: l.id },
         data: { costCents: Number.isFinite(cheapestCost) ? cheapestCost : l.costCents, lastCheckedAt: touch() },
       });
-      if (!elig.eligible) {
+      // Re-run the compliance gate with the supplier's latest restricted/recalled flags; a new recall flag blocks the product.
+      const gate = await refreshProductCompliance(db, l.productId, { supplierRestricted: detail.restricted, supplierRecalled: detail.recalled });
+      await db.supplierListing.update({ where: { id: l.id }, data: { rawPayload: { reasons: [], restricted: !!detail.restricted, recalled: !!detail.recalled } } });
+      // A held/blocked product is already unsellable through Product.complianceStatus; the listing stays PUBLISHED so
+      // clearing the case later makes the product sellable again without another import.
+      if (gate.status !== "CLEARED") {
+        report.held = (report.held ?? 0) + 1;
+      } else if (!elig.eligible) {
         await unpublishListing(db, l.id, l.productId, elig.reasons.join("; "));
         report.unpublished++;
+        if (elig.reasons.some((r) => r === "net profit below minimum" || r === "retail price not above cost")) {
+          // One alert per supplier per day (its count grows), so a bad price change never means hundreds of emails.
+          await raiseOwnerAlert(db, { kind: "product.hidden", dedupeKey: `product.hidden:${adapter.code}:${new Date().toISOString().slice(0, 10)}`, subject: `Products hidden as unprofitable (${adapter.code})`, message: `Products from ${adapter.code} were hidden automatically because they would lose money. Latest: ${l.product.title}.` });
+        }
       } else {
         report.repriced++;
       }

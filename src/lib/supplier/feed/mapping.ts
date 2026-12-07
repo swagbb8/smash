@@ -16,12 +16,18 @@ export const MAPPING_FIELDS: { key: keyof FeedMapping; label: string; required?:
   { key: "groupField", label: "Group column (variants)", help: "Rows with the same value become variants of one product" },
   { key: "restrictedField", label: "Restricted flag", help: "Truthy value marks the item restricted" },
   { key: "recalledField", label: "Recalled flag", help: "Truthy value marks the item recalled" },
+  { key: "upcField", label: "UPC / GTIN", help: "Barcode digits; used to match recall notices" },
+  { key: "ingredientsField", label: "Ingredients", help: "Required for food, supplements, drinks and pet food" },
+  { key: "allergensField", label: "Allergens", help: "Comma separated. An empty cell is not taken as 'none'" },
+  { key: "netQuantityField", label: "Net quantity", help: "e.g. 16 oz (454 g)" },
+  { key: "manufacturerField", label: "Manufacturer", help: "Manufacturer or importer name" },
+  { key: "caffeineMgField", label: "Caffeine (mg per serving)", help: "Required for energy drinks" },
 ];
 
 export const FEED_PRESETS: Record<string, { label: string; mapping: FeedMapping }> = {
   "google-merchant-xml": {
     label: "Google Merchant style XML (g: fields)",
-    mapping: { format: "xml", listField: "item", idField: "g:id", titleField: "title", priceField: "g:price", stockField: "g:availability", imageField: "g:image_link", descriptionField: "description", brandField: "g:brand", categoryField: "g:product_type", skuField: "g:mpn" },
+    mapping: { format: "xml", listField: "item", idField: "g:id", titleField: "title", priceField: "g:price", stockField: "g:availability", imageField: "g:image_link", descriptionField: "description", brandField: "g:brand", categoryField: "g:product_type", skuField: "g:mpn", upcField: "g:gtin" },
   },
   "shopify-products-csv": {
     label: "Shopify product export CSV (variants grouped by Handle)",
