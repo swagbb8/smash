@@ -1,51 +1,95 @@
+import Link from "next/link";
 import { readVisitorId as visitorId } from "@/lib/visitor";
 import { getCartLines } from "@/lib/storefront/cart";
 import { money } from "@/lib/format";
 import { db } from "@/lib/db";
 import { getPricingPolicy } from "@/lib/commerce/policy";
 import { updateCartAction } from "../actions";
+import { ProductImage } from "@/components/ProductImage";
 
+// Standard shipping; the free-shipping threshold comes from the owner pricing policy.
+const STANDARD_SHIPPING_CENTS = 599;
 
 export default async function CartPage() {
   const lines = await getCartLines(await visitorId());
+  if (lines.length === 0) {
+    return (
+      <section className="mx-auto max-w-md space-y-4 py-16 text-center">
+        <h1 className="text-2xl font-bold">Your cart is empty</h1>
+        <p className="text-neutral-700">Items you add will appear here with their prices and totals.</p>
+        <Link href="/shop" className="btn-primary">Continue shopping</Link>
+      </section>
+    );
+  }
+
+  const units = lines.reduce((n, l) => n + l.quantity, 0);
   const subtotal = lines.reduce((s, l) => s + l.unitPriceCents * l.quantity, 0);
   const { freeShippingThresholdCents } = await getPricingPolicy(db);
-  const shipping = subtotal >= freeShippingThresholdCents || subtotal === 0 ? 0 : 599;
-  if (lines.length === 0) {
-    return <div className="py-16 text-center"><p className="text-lg">Your cart is empty.</p><a href="/shop" className="mt-4 inline-block underline">Continue shopping</a></div>;
-  }
+  const shipping = subtotal === 0 || subtotal >= freeShippingThresholdCents ? 0 : STANDARD_SHIPPING_CENTS;
+
   return (
-    <div className="grid gap-8 md:grid-cols-[1fr_320px]">
-      <ul className="divide-y">
-        {lines.map((l) => (
-          <li key={l.variantId} className="flex gap-4 py-4">
-            {l.image ? <img src={l.image} alt="" className="h-20 w-20 rounded bg-neutral-100 object-cover" /> : null}
-            <div className="flex-1">
-              <a href={`/product/${l.slug}`} className="font-medium">{l.title}</a>
-              <p className="text-sm text-neutral-500">{l.optionLabel} · {money(l.unitPriceCents)}</p>
-              <form action={updateCartAction} className="mt-2 flex items-center gap-2 text-sm">
-                <input type="hidden" name="variantId" value={l.variantId} />
-                <input name="quantity" type="number" min={0} max={20} defaultValue={l.quantity} className="w-16 rounded border px-2 py-1" />
-                <button className="underline">Update</button>
-              </form>
-            </div>
-            <p className="font-semibold">{money(l.unitPriceCents * l.quantity)}</p>
-          </li>
-        ))}
-      </ul>
-      <aside className="h-fit space-y-3 rounded-xl border p-5">
-        <div className="flex justify-between text-sm"><span>Subtotal</span><span>{money(subtotal)}</span></div>
-        <div className="flex justify-between text-sm"><span>Shipping</span><span>{shipping === 0 ? "Free" : money(shipping)}</span></div>
-        <div className="flex justify-between border-t pt-3 font-bold"><span>Total</span><span>{money(subtotal + shipping)}</span></div>
-        <form action="/api/checkout" method="post" className="space-y-2">
-          <label className="block text-sm">Coupon code
-            <input name="coupon" maxLength={64} autoComplete="off" className="mt-1 w-full rounded border px-3 py-2 uppercase" />
-          </label>
-          <p className="text-xs text-neutral-500">Any discount is calculated from current prices and shown on the Stripe payment page.</p>
-          <button className="btn-primary w-full">Checkout securely</button>
-        </form>
-        <p className="text-xs text-neutral-500">Payments are processed by Stripe.</p>
-      </aside>
+    <div className="space-y-6">
+      <h1 className="text-2xl font-bold md:text-3xl">Your cart</h1>
+
+      <div className="grid gap-8 lg:grid-cols-[minmax(0,1fr)_360px]">
+        <section aria-labelledby="cart-items-heading" className="min-w-0">
+          <h2 id="cart-items-heading" className="sr-only">Items in your cart</h2>
+          <ul className="divide-y divide-neutral-200 border-y border-neutral-200">
+            {lines.map((l) => (
+              <li key={l.variantId} className="flex gap-4 py-5">
+                <div className="h-24 w-24 shrink-0 overflow-hidden rounded-lg bg-neutral-100 sm:h-28 sm:w-28">
+                  <ProductImage src={l.image} alt={l.title} />
+                </div>
+                <div className="flex min-w-0 flex-1 flex-col gap-3">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <Link href={`/product/${l.slug}`} className="font-semibold leading-snug hover:underline">{l.title}</Link>
+                      <p className="text-sm text-neutral-700">{l.optionLabel}</p>
+                      <p className="text-sm text-neutral-700">{money(l.unitPriceCents)} each</p>
+                    </div>
+                    <p className="shrink-0 font-bold text-neutral-900">{money(l.unitPriceCents * l.quantity)}</p>
+                  </div>
+                  <div className="mt-auto flex flex-wrap items-center gap-2">
+                    <form action={updateCartAction} className="flex items-end gap-2">
+                      <input type="hidden" name="variantId" value={l.variantId} />
+                      <label className="block text-sm font-medium">
+                        Quantity
+                        <input name="quantity" type="number" inputMode="numeric" min={0} max={20} defaultValue={l.quantity} className="mt-1 block h-11 w-20 rounded-lg border border-neutral-300 bg-white px-3 text-base" />
+                      </label>
+                      <button type="submit" className="inline-flex min-h-11 items-center rounded-full border border-neutral-400 px-4 text-sm font-semibold hover:border-neutral-900">Update</button>
+                    </form>
+                    <form action={updateCartAction}>
+                      <input type="hidden" name="variantId" value={l.variantId} />
+                      <input type="hidden" name="quantity" value="0" />
+                      <button type="submit" className="inline-flex min-h-11 items-center px-3 text-sm font-semibold underline">Remove</button>
+                    </form>
+                  </div>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </section>
+
+        <aside aria-labelledby="summary-heading" className="h-fit space-y-4 rounded-2xl border border-neutral-200 bg-neutral-50 p-5 lg:sticky lg:top-40">
+          <h2 id="summary-heading" className="text-lg font-bold">Order summary</h2>
+          <dl className="space-y-2 text-sm">
+            <div className="flex justify-between gap-4"><dt>Subtotal ({units} {units === 1 ? "item" : "items"})</dt><dd className="font-medium">{money(subtotal)}</dd></div>
+            <div className="flex justify-between gap-4"><dt>Shipping</dt><dd className="font-medium">{shipping === 0 ? "Free" : money(shipping)}</dd></div>
+            <div className="flex justify-between gap-4 border-t border-neutral-300 pt-3 text-base font-bold"><dt>Total before discounts</dt><dd>{money(subtotal + shipping)}</dd></div>
+          </dl>
+          <p className="text-xs text-neutral-700">Free shipping applies to orders of {money(freeShippingThresholdCents)} or more.</p>
+
+          <form action="/api/checkout" method="post" className="space-y-3 border-t border-neutral-300 pt-4">
+            <label className="block text-sm font-medium">
+              Coupon code (optional)
+              <input name="coupon" maxLength={64} autoComplete="off" className="mt-1 h-11 w-full rounded-lg border border-neutral-300 bg-white px-3 text-base uppercase" />
+            </label>
+            <p className="text-xs text-neutral-700">Any discount is applied at payment. The final amount is shown on the Stripe payment page.</p>
+            <button type="submit" className="btn-primary w-full">Checkout securely</button>
+          </form>
+          <p className="text-xs text-neutral-700">Payments are processed by Stripe.</p>
+        </aside>
+      </div>
     </div>
   );
 }

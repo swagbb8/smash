@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { money } from "@/lib/format";
+import { ProductImage } from "@/components/ProductImage";
 
 export interface CardProduct {
   slug: string;
@@ -13,26 +14,24 @@ export interface CardProduct {
 }
 
 export function ProductCard({ p }: { p: CardProduct }) {
+  const onSale = p.compareAtCents !== null && p.compareAtCents > p.priceCents;
   return (
-    <Link href={`/product/${p.slug}`} className="group flex flex-col overflow-hidden rounded-xl border bg-white transition hover:shadow-lg">
-      <div className="aspect-square bg-neutral-100">
-        {p.image ? (
-          // eslint-disable-next-line @next/next/no-img-element
-          <img src={p.image} alt={p.title} loading="lazy" className="h-full w-full object-cover transition group-hover:scale-105" />
-        ) : null}
+    <Link href={`/product/${p.slug}`} className="group flex h-full flex-col overflow-hidden rounded-xl border border-neutral-200 bg-white transition hover:border-neutral-400 hover:shadow-md">
+      <div className="relative aspect-square overflow-hidden bg-neutral-100">
+        <ProductImage src={p.image} alt={p.title} className="transition duration-300 group-hover:scale-105" />
       </div>
-      <div className="flex flex-1 flex-col gap-1 p-3">
-        {p.brand ? <span className="text-xs uppercase tracking-wide text-neutral-500">{p.brand}</span> : null}
-        <h3 className="line-clamp-2 text-sm font-medium">{p.title}</h3>
-        <div className="mt-auto flex items-baseline gap-2">
-          <span className="font-bold" style={{ color: "var(--brand-primary)" }}>{money(p.priceCents)}</span>
-          {p.compareAtCents && p.compareAtCents > p.priceCents ? (
-            <span className="text-xs text-neutral-400 line-through">{money(p.compareAtCents)}</span>
+      <div className="flex flex-1 flex-col gap-1 p-3 sm:p-4">
+        {p.brand ? <span className="text-xs font-medium uppercase tracking-wide text-neutral-600">{p.brand}</span> : null}
+        <h3 className="line-clamp-2 text-sm font-medium leading-snug text-neutral-900">{p.title}</h3>
+        {p.rating !== null ? (
+          <span className="text-xs text-neutral-700">★ {p.rating.toFixed(1)} <span className="text-neutral-600">({p.reviewCount})</span></span>
+        ) : null}
+        <div className="mt-auto flex flex-wrap items-baseline gap-x-2 pt-1">
+          <span className="font-bold text-neutral-900">{money(p.priceCents)}</span>
+          {onSale ? (
+            <span className="text-xs text-neutral-600 line-through"><span className="sr-only">Was </span>{money(p.compareAtCents!)}</span>
           ) : null}
         </div>
-        {p.rating !== null ? (
-          <span className="text-xs text-neutral-600">★ {p.rating.toFixed(1)} ({p.reviewCount})</span>
-        ) : null}
       </div>
     </Link>
   );

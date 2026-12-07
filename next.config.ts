@@ -27,6 +27,8 @@ const nextConfig: NextConfig = {
   poweredByHeader: false,
   // Supplier images can come from any HTTPS host; narrowing this needs the list of supplier CDNs (owner decision).
   images: { remotePatterns: [{ protocol: "https", hostname: "**" }] },
+  // Tailwind v4 needs its Turbopack loader for utility classes to be generated (Next 16 default bundler).
+  turbopack: { rules: { "*.css": { loaders: ["@tailwindcss/turbopack"] } } },
   headers: async () => [
     {
       source: "/:path*",
