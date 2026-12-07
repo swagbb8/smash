@@ -132,6 +132,26 @@ The app is a standard Next.js app and can be hosted on Netlify, which you use fo
 - Tax: no tax calculation. Add Stripe Tax or your own rules before launch.
 
 
+## Compliance (engineering controls, not legal advice)
+
+Every product passes a compliance evaluation before it can be sold; `Product.complianceStatus` must be `CLEARED`
+(checked by the storefront visibility rule, the publish button and fulfilment). See [docs/compliance/README.md](docs/compliance/README.md).
+
+- **Departments**: 15 departments with subcategories, seeded by `seedTaxonomy()` (run by `scripts/seed.ts`). Supplier
+  categories map through built-in aliases or the owner's mapping; unknown ones wait in the unmapped queue
+  (/admin/compliance/categories) and their products are held.
+- **Ingestible gate**: food, supplements, energy drinks and pet food need ingredients, allergens, a facts panel, net
+  quantity, manufacturer/importer, the supplement disclaimer, a caffeine statement and a reviewed age flag. Missing data
+  holds the product in the review queue (/admin/compliance).
+- **Never-sell list**: weapons, ammunition, tobacco/vape, alcohol, prescription drugs, SARMs and unapproved drug
+  ingredients, disease claims and recall flags are hard blocks; counterfeit/brand/knife/hazmat/medical-device terms need
+  an audited owner override.
+- **Recalls**: job `recalls` reads openFDA food/drug/device enforcement and CPSC recalls, quarantines matches and
+  notifies the owner. Optional `OPENFDA_API_KEY` raises the openFDA daily limit. `RECALL_FEEDS=off` disables live calls
+  (the test config sets it).
+- **Owner / legal actions**: [docs/compliance/OWNER_LEGAL_REVIEW.md](docs/compliance/OWNER_LEGAL_REVIEW.md);
+  tax plan: [docs/compliance/TAX_INTEGRATION.md](docs/compliance/TAX_INTEGRATION.md).
+
 ## Automation (24/7, no browser or Claude needed)
 
 Jobs: `fulfil` (2 min), `retry` (2 min), `sync` (15 min), `tracking` (30 min), `reprice` (1 h), `discover` (6 h), `watchdog` (5 min).
