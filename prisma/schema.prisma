@@ -144,6 +144,11 @@ model Product {
   // Known Prisma limit: migrate diff also proposes "ALTER COLUMN searchVector DROP DEFAULT", which Postgres
   // rejects for generated columns. Do not apply it; write future migrations by hand.
   searchVector    Unsupported("tsvector")?
+  // Lowest Variant.priceCents of this product. Maintained by Postgres triggers on Variant (migration
+  // 20261207210000_scale_indexes); the app never writes it. Read only by the price sorts in storefront/search.ts.
+  // That migration also adds partial indexes (published products only) that schema.prisma cannot express:
+  // (minPriceCents ASC, id), (minPriceCents DESC, id), (trendScore DESC, id), and Variant(priceCents, productId).
+  minPriceCents   Int?
 
   @@index([categoryId, published])
   @@index([complianceStatus])

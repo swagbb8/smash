@@ -4,7 +4,7 @@
 //   SIM_DATABASE_URL=postgresql://smash:smash_dev@localhost:5432/smash_w1_sim npx tsx scripts/simulate-catalog.ts 100000
 //
 // Safety:
-//   - The database name must contain the word "sim" or "test" (e.g. smash_w1_sim). Anything else is refused.
+//   - The database name must contain the word "sim", "test" or "bench" (e.g. smash_w1_sim, smash_w9_bench). Anything else is refused.
 //   - Every simulated product title starts with "[SIMULATED]". Previous simulated rows are removed before inserting.
 //   - Rows are generated in SQL from generate_series with deterministic hashes, so runs are reproducible.
 //   - Count: default 10000, max 1000000.
@@ -16,7 +16,7 @@ export const DEFAULT_COUNT = 10_000;
 export const MAX_COUNT = 1_000_000;
 const CHUNK = 100_000;
 
-/** Returns the database name, or throws unless it contains "sim" or "test" as a whole word. */
+/** Returns the database name, or throws unless it contains "sim", "test" or "bench" as a whole word. */
 export function assertSimulationDatabase(url: string): string {
   let name: string;
   try {
@@ -24,8 +24,8 @@ export function assertSimulationDatabase(url: string): string {
   } catch {
     throw new Error("Refusing to run: the database URL could not be parsed.");
   }
-  if (!/(^|[_-])(sim|test)([_-]|$)/i.test(name)) {
-    throw new Error(`Refusing to run: database "${name}" must contain the word "sim" or "test" in its name.`);
+  if (!/(^|[_-])(sim|test|bench)([_-]|$)/i.test(name)) {
+    throw new Error(`Refusing to run: database "${name}" must contain the word "sim", "test" or "bench" in its name.`);
   }
   return name;
 }

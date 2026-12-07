@@ -9,11 +9,12 @@ describe("simulation script safety guard", () => {
     expect(assertSimulationDatabase(`${base}/smash_w1_sim?schema=public`)).toBe("smash_w1_sim");
     expect(assertSimulationDatabase(`${base}/smash_w1_test?schema=public`)).toBe("smash_w1_test");
     expect(assertSimulationDatabase(`${base}/sim-scale`)).toBe("sim-scale");
+    expect(assertSimulationDatabase(`${base}/smash_w9_bench?schema=public`)).toBe("smash_w9_bench");
   });
 
   it("refuses names without the word sim or test, including look-alikes", () => {
-    for (const name of ["smash_w1", "smash_market", "smash_w10", "simulation_prod", "latest_orders", "contest_shop"]) {
-      expect(() => assertSimulationDatabase(`${base}/${name}?schema=public`)).toThrow(/must contain the word "sim" or "test"/);
+    for (const name of ["smash_w1", "smash_market", "smash_w10", "simulation_prod", "latest_orders", "contest_shop", "benchmark_prod", "workbench"]) {
+      expect(() => assertSimulationDatabase(`${base}/${name}?schema=public`)).toThrow(/must contain the word "sim", "test" or "bench"/);
     }
   });
 

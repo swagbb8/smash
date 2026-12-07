@@ -63,51 +63,74 @@ export async function queryProducts(p: ProductQuery) {
   if (text === null) conds.push(Prisma.sql`FALSE`);
   if (typeof text === "string") conds.push(Prisma.sql`p."searchVector" @@ to_tsquery('simple', ${text})`);
   if (p.category) {
-    conds.push(Prisma.sql`p."categoryId" IN (
+    // Resolve the department and its sub-categories first (a few rows). Passing literal ids lets the planner use
+    // the categoryId index; an inline recursive CTE is estimated at ~200 rows and made it scan every product
+    // (category + price count at 1M: 648 ms -> 206 ms, docs/testing/REPORT.md).
+    const ids = (await db.$queryRaw<{ id: string }[]>(Prisma.sql`
       WITH RECURSIVE tree(id) AS (
         SELECT c."id" FROM "Category" c WHERE c."slug" = ${p.category}
         UNION
         SELECT ch."id" FROM "Category" ch JOIN tree t ON ch."parentId" = t.id
-      ) SELECT id FROM tree)`);
+      ) SELECT id FROM tree`)).map((r) => r.id);
+    // Inlined as literals (ids come from our own Category table and are checked to be plain cuid-style tokens):
+    // as bind parameters, Postgres switches to a generic plan after five runs on a pooled connection and that plan
+    // scans every product (2.2 s at 1M instead of ~0.2-0.4 s).
+    const safe = ids.filter((id) => /^[A-Za-z0-9_-]{1,64}$/.test(id));
+    conds.push(safe.length ? Prisma.sql`p."categoryId" IN (${Prisma.raw(safe.map((id) => `'${id}'`).join(","))})` : Prisma.sql`FALSE`);
   }
   const minCents = p.minPrice !== undefined && Number.isFinite(p.minPrice) ? Math.round(p.minPrice) : undefined;
   const maxCents = p.maxPrice !== undefined && Number.isFinite(p.maxPrice) ? Math.round(p.maxPrice) : undefined;
   if (minCents !== undefined || maxCents !== undefined) {
     conds.push(Prisma.sql`EXISTS (
       SELECT 1 FROM "Variant" v WHERE v."productId" = p."id"
-      ${minCents !== undefined ? Prisma.sql`AND v."priceCents" >= ${minCents}` : Prisma.empty}
-      ${maxCents !== undefined ? Prisma.sql`AND v."priceCents" <= ${maxCents}` : Prisma.empty}
+      ${minCents !== undefined ? Prisma.sql`AND v."priceCents" >= ${Prisma.raw(String(minCents))}` : Prisma.empty}
+      ${maxCents !== undefined ? Prisma.sql`AND v."priceCents" <= ${Prisma.raw(String(maxCents))}` : Prisma.empty}
     )`);
   }
   const whereSql = Prisma.join(conds.map((c) => Prisma.sql`(${c})`), " AND ");
 
   const rank = Prisma.sql`ts_rank(p."searchVector", to_tsquery('simple', ${text ?? ""}))`;
-  const minVariantPrice = Prisma.sql`(SELECT MIN(v."priceCents") FROM "Variant" v WHERE v."productId" = p."id")`;
   const relevanceFirst = typeof text === "string" && (!p.sort || p.sort === "trending");
-  const primary =
-    p.sort === "newest" ? Prisma.sql`p."createdAt" DESC`
-    : p.sort === "discount" ? Prisma.sql`p."discountPercent" DESC`
-    : p.sort === "price-asc" ? Prisma.sql`${minVariantPrice} ASC NULLS LAST`
-    : p.sort === "price-desc" ? Prisma.sql`${minVariantPrice} DESC NULLS LAST`
-    : Prisma.sql`p."trendScore" DESC`;
-  const orderKeys: Prisma.Sql[] = [];
-  if (relevanceFirst) orderKeys.push(Prisma.sql`${rank} DESC`);
-  orderKeys.push(primary);
-  if (typeof text === "string" && !relevanceFirst) orderKeys.push(Prisma.sql`${rank} DESC`);
-  orderKeys.push(Prisma.sql`p."id" ASC`);
+  // Each key knows its direction, so the whole order can be reversed exactly (see the back-half paging below).
+  // Price sorts read Product."minPriceCents" (trigger-maintained lowest variant price, migration
+  // 20261207210000_scale_indexes) instead of a MIN() subquery per product: 2.85 s -> index scan at 1M products.
+  type Key = { expr: Prisma.Sql; desc: boolean; nullsLast?: boolean };
+  const primary: Key =
+    p.sort === "newest" ? { expr: Prisma.sql`p."createdAt"`, desc: true }
+    : p.sort === "discount" ? { expr: Prisma.sql`p."discountPercent"`, desc: true }
+    : p.sort === "price-asc" ? { expr: Prisma.sql`p."minPriceCents"`, desc: false, nullsLast: true }
+    : p.sort === "price-desc" ? { expr: Prisma.sql`p."minPriceCents"`, desc: true, nullsLast: true }
+    : { expr: Prisma.sql`p."trendScore"`, desc: true };
+  const keys: Key[] = [];
+  if (relevanceFirst) keys.push({ expr: rank, desc: true });
+  keys.push(primary);
+  if (typeof text === "string" && !relevanceFirst) keys.push({ expr: rank, desc: true });
+  keys.push({ expr: Prisma.sql`p."id"`, desc: false });
+  const orderBy = (reverse: boolean) => Prisma.join(keys.map((k) => {
+    const desc = reverse ? !k.desc : k.desc;
+    // NULLS LAST in the forward order means NULLS FIRST when reading it backwards.
+    const nulls = k.nullsLast === undefined ? Prisma.empty : (k.nullsLast !== reverse ? Prisma.sql` NULLS LAST` : Prisma.sql` NULLS FIRST`);
+    return Prisma.sql`${k.expr} ${desc ? Prisma.sql`DESC` : Prisma.sql`ASC`}${nulls}`;
+  }), ", ");
 
   const [countRow] = await db.$queryRaw<{ n: number }[]>(Prisma.sql`SELECT count(*)::int AS n FROM "Product" p WHERE ${whereSql}`);
   const total = countRow?.n ?? 0;
   const offset = (page - 1) * pageSize;
 
   // Past the last page there is nothing to load. Skipping the query avoids a huge OFFSET.
+  // Pages in the back half are read from the end in reverse order, so OFFSET never exceeds half the result set
+  // (the last page costs what the first does). The order is total (id breaks ties), so both reads agree exactly.
   let ids: string[] = [];
   if (offset < total) {
+    const fromEnd = offset > total / 2;
+    const limit = fromEnd ? Math.min(pageSize, total - offset) : pageSize;
+    const skip = fromEnd ? total - offset - limit : offset;
     const idRows = await db.$queryRaw<{ id: string }[]>(Prisma.sql`
       SELECT p."id" FROM "Product" p WHERE ${whereSql}
-      ORDER BY ${Prisma.join(orderKeys, ", ")}
-      LIMIT ${pageSize} OFFSET ${offset}`);
+      ORDER BY ${orderBy(fromEnd)}
+      LIMIT ${limit} OFFSET ${skip}`);
     ids = idRows.map((r) => r.id);
+    if (fromEnd) ids.reverse();
   }
 
   const rows = ids.length
