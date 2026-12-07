@@ -1,3 +1,4 @@
+import { complianceCounts } from "@/lib/compliance/admin";
 import { requireAdmin } from "@/lib/admin/auth";
 import { db } from "@/lib/db";
 import { financeSummary, bestSellers, supplierReliability } from "@/lib/automation/reports";
@@ -16,13 +17,14 @@ function Stat({ label, value }: { label: string; value: string }) {
 
 export default async function AdminOverview() {
   await requireAdmin();
-  const [fin, best, rel, controls, productCounts, pendingSupplier] = await Promise.all([
+  const [fin, best, rel, controls, productCounts, pendingSupplier, compliance] = await Promise.all([
     financeSummary(db),
     bestSellers(db, 5),
     supplierReliability(db),
     getControls(),
     db.product.groupBy({ by: ["published"], _count: { _all: true } }),
     db.order.count({ where: { status: "PAID" } }),
+    complianceCounts(db),
   ]);
   const published = productCounts.find((p) => p.published)?._count._all ?? 0;
   const unpublished = productCounts.find((p) => !p.published)?._count._all ?? 0;
@@ -30,6 +32,9 @@ export default async function AdminOverview() {
     <div className="space-y-8">
       <h1 className="text-2xl font-bold">Overview</h1>
       {controls.emergencyShutdown ? <p className="rounded bg-red-600 p-3 font-semibold text-white">EMERGENCY SHUTDOWN IS ACTIVE — checkout and supplier orders are blocked.</p> : null}
+      {compliance.quarantined > 0 || compliance.notices > 0 ? (
+        <p className="rounded bg-red-50 p-3 text-sm text-red-900"><a className="font-semibold underline" href="/admin/compliance">Compliance</a>: {compliance.quarantined} recall quarantine(s), {compliance.notices} unread notice(s), {compliance.held} held, {compliance.blocked} blocked, {compliance.unmapped} unmapped supplier categories.</p>
+      ) : null}
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
         <Stat label="Gross revenue" value={money(fin.grossRevenueCents)} />
         <Stat label="Refunds" value={money(fin.refundsCents)} />
