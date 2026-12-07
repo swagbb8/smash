@@ -4,7 +4,7 @@
 //
 // Needs: DATABASE_URL (direct Postgres URL), plus either the supplier keys as environment variables (CJ_API_KEY)
 // or SECRETS_KEY, which unlocks the keys already saved in the store's Connections page.
-// IMPORT_BUDGET_MIN limits the run time (default 330 minutes, inside GitHub's 6-hour job limit).
+// IMPORT_BUDGET_MIN limits the run time (default 150 minutes: CJ's daily API allowance runs out before that, and a shorter run keeps the free database within its monthly compute hours).
 import { PrismaClient } from "@prisma/client";
 import { buildSupplier } from "../src/lib/supplier/registry";
 import { importFromSupplier } from "../src/lib/automation/import";
@@ -14,7 +14,7 @@ import { applyStoredIntegrations } from "../src/lib/ops/stored-config";
 
 async function main() {
   const db = new PrismaClient();
-  const budgetMs = Number(process.env.IMPORT_BUDGET_MIN ?? 330) * 60_000;
+  const budgetMs = Number(process.env.IMPORT_BUDGET_MIN ?? 150) * 60_000;
   const started = Date.now();
   const deadline = started + budgetMs;
   if (process.env.SECRETS_KEY) {

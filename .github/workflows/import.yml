@@ -2,7 +2,7 @@
 # It runs without Claude or the owner's computer. Secrets (Settings > Secrets and variables > Actions):
 #   DATABASE_URL  direct Postgres URL of the store database (Neon: the connection string without "-pooler")
 #   CJ_API_KEY    CJdropshipping API key (or instead SECRETS_KEY, the store's key that unlocks saved connections)
-# Optional repository variables: IMPORT_BUDGET_MIN (default 330), CJ_REQUESTS_PER_SECOND (default 1).
+# Optional repository variables: IMPORT_BUDGET_MIN (default 150), CJ_REQUESTS_PER_SECOND (default 1).
 name: Catalogue import
 
 on:
@@ -20,7 +20,7 @@ permissions:
 jobs:
   import:
     runs-on: ubuntu-latest
-    timeout-minutes: 350
+    timeout-minutes: 180
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -35,5 +35,5 @@ jobs:
           CJ_API_KEY: ${{ secrets.CJ_API_KEY }}
           SECRETS_KEY: ${{ secrets.SECRETS_KEY }}
           CJ_REQUESTS_PER_SECOND: ${{ vars.CJ_REQUESTS_PER_SECOND || '1' }}
-          IMPORT_BUDGET_MIN: ${{ vars.IMPORT_BUDGET_MIN || '330' }}
+          IMPORT_BUDGET_MIN: ${{ vars.IMPORT_BUDGET_MIN || '150' }}
         run: npx tsx scripts/actions-import.ts
