@@ -31,7 +31,7 @@ class ListingSupplier implements SupplierAdapter {
 function listing(externalId: string, title: string, brand: string): SupplierProductDetail {
   return {
     externalId, title, brand, description: `${title}.`, imageUrls: [`https://img.example.com/${externalId}.jpg`],
-    sellPriceCents: 2500, restricted: false, recalled: false,
+    sellPriceCents: 2500, restricted: false, recalled: false, category: "Kitchen", // compliance holds products with no mapped category
     variants: [{ externalVariantId: `${externalId}-v1`, optionLabel: "Standard", costCents: 500, stock: 40 }],
   };
 }

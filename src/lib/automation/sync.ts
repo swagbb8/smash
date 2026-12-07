@@ -2,6 +2,7 @@ import type { PrismaClient } from "@prisma/client";
 import type { SupplierAdapter } from "../supplier/types";
 import { evaluateEligibility } from "../commerce/catalog-rules";
 import { estimateNetProfitCents } from "../commerce/pricing";
+import { refreshProductCompliance } from "../compliance/evaluate";
 import { getPricingPolicy, type PricingPolicy } from "../commerce/policy";
 
 export interface SyncReport {
@@ -83,7 +84,14 @@ export async function syncSupplierInventory(
         where: { id: l.id },
         data: { costCents: Number.isFinite(cheapestCost) ? cheapestCost : l.costCents, lastCheckedAt: new Date() },
       });
-      if (!elig.eligible) {
+      // Re-run the compliance gate with the supplier's latest restricted/recalled flags; a new recall flag blocks the product.
+      const gate = await refreshProductCompliance(db, l.productId, { supplierRestricted: detail.restricted, supplierRecalled: detail.recalled });
+      await db.supplierListing.update({ where: { id: l.id }, data: { rawPayload: { reasons: [], restricted: !!detail.restricted, recalled: !!detail.recalled } } });
+      // A held/blocked product is already unsellable through Product.complianceStatus; the listing stays PUBLISHED so
+      // clearing the case later makes the product sellable again without another import.
+      if (gate.status !== "CLEARED") {
+        report.errors.push(`${l.externalId}: ${gate.status.toLowerCase()} by compliance (not sellable)`);
+      } else if (!elig.eligible) {
         await unpublishListing(db, l.id, l.productId, elig.reasons.join("; "));
         report.unpublished++;
       } else {

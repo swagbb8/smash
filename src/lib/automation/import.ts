@@ -3,6 +3,9 @@ import type { SupplierAdapter, SupplierProductDetail } from "../supplier/types";
 import { estimateNetProfitCents, guardedRetailCents } from "../commerce/pricing";
 import { dedupeKey, evaluateEligibility } from "../commerce/catalog-rules";
 import { getPricingPolicy, type PricingPolicy } from "../commerce/policy";
+import { resolveSupplierCategory } from "../catalog/category-mapping";
+import { attributesFromSupplier, normaliseBrandKey } from "../compliance/attributes";
+import { refreshProductCompliance } from "../compliance/evaluate";
 
 export { DEFAULT_POLICY, type PricingPolicy } from "../commerce/policy";
 
@@ -12,6 +15,7 @@ export interface ImportReport {
   published: number;
   excluded: number;
   merged: number;
+  held: number; // imported but held or blocked by compliance; never sellable until cleared
   errors: { externalId?: string; message: string }[];
 }
 
@@ -25,7 +29,7 @@ export async function importFromSupplier(
   opts: { keywords?: string[]; pagesPerKeyword?: number; pageSize?: number; policy?: PricingPolicy; deadline?: number } = {},
 ): Promise<ImportReport> {
   const policy = opts.policy ?? (await getPricingPolicy(db));
-  const report: ImportReport = { supplier: adapter.code, scanned: 0, published: 0, excluded: 0, merged: 0, errors: [] };
+  const report: ImportReport = { supplier: adapter.code, scanned: 0, published: 0, excluded: 0, merged: 0, held: 0, errors: [] };
   const supplier = await db.supplier.upsert({
     where: { code: adapter.code },
     update: {},
@@ -127,12 +131,15 @@ async function upsertDetail(
   const key = dedupeKey(d.title, d.brand);
   // Duplicate detection: an existing canonical product with the same key absorbs this supplier as an extra listing.
   let product = await db.product.findUnique({ where: { dedupeKey: key } });
+  const isFresh = !product;
   if (product) report.merged++;
 
+  const resolved = await resolveSupplierCategory(db, adapter.code, d.category, d.title);
   const slugBase = slugify(d.title);
   const published = eligibility.eligible;
   const stockTotal = inStock.reduce((s, v) => s + v.stock, 0);
 
+  const payload = { reasons: eligibility.eligible ? [] : eligibility.reasons, restricted: !!d.restricted, recalled: !!d.recalled } as Prisma.InputJsonValue;
   await db.$transaction(async (tx) => {
     if (!product) {
       product = await tx.product.create({
@@ -145,7 +152,11 @@ async function upsertDetail(
           imageUrls: d.imageUrls,
           published: false,
           discountPercent: 0,
-          category: d.category ? { connectOrCreate: { where: { slug: slugify(d.category) }, create: { slug: slugify(d.category), name: d.category } } } : undefined,
+          categoryId: resolved.categoryId,
+          brandKey: normaliseBrandKey(d.brand),
+          // Held until the compliance evaluation below has run, so a new product is never briefly sellable.
+          complianceStatus: "HELD",
+          ...attributesFromSupplier(d.compliance, d.originCountry),
         },
       });
     }
@@ -157,7 +168,8 @@ async function upsertDetail(
         shippingCents,
         deliveryDaysMax: maxDays,
         lastCheckedAt: new Date(),
-        rawPayload: { reasons: eligibility.eligible ? [] : eligibility.reasons } as Prisma.InputJsonValue,
+        supplierCategory: d.category ?? null,
+        rawPayload: payload,
       },
       create: {
         supplierId,
@@ -168,7 +180,8 @@ async function upsertDetail(
         shippingCents,
         deliveryDaysMax: maxDays,
         lastCheckedAt: new Date(),
-        rawPayload: { reasons: eligibility.eligible ? [] : eligibility.reasons } as Prisma.InputJsonValue,
+        supplierCategory: d.category ?? null,
+        rawPayload: payload,
       },
     });
 
@@ -192,12 +205,28 @@ async function upsertDetail(
       });
     }
 
+    // Merging into an existing product: fill only fields that are still empty, never overwrite owner edits.
+    if (!isFresh) {
+      const attrs = attributesFromSupplier(d.compliance, d.originCountry) as Record<string, unknown>;
+      const cur = product as unknown as Record<string, unknown>;
+      const fill: Record<string, unknown> = {};
+      for (const [k, v] of Object.entries(attrs)) {
+        const have = cur[k];
+        if (have === null || have === undefined || (Array.isArray(have) && have.length === 0) || have === false) fill[k] = v;
+      }
+      if (!product.brandKey && d.brand) fill.brandKey = normaliseBrandKey(d.brand);
+      if (Object.keys(fill).length) await tx.product.update({ where: { id: product.id }, data: fill });
+    }
     // A product is publishable if any of its listings is published.
     const anyPublished = await tx.supplierListing.count({ where: { productId: product.id, status: "PUBLISHED" } });
     await tx.product.update({ where: { id: product.id }, data: { published: anyPublished > 0 } });
   });
 
-  if (published) report.published++;
+  // Compliance gate: decides sellability from the stored product. A held or blocked product is never sellable.
+  const gate = await refreshProductCompliance(db, product!.id, { supplierRestricted: d.restricted, supplierRecalled: d.recalled });
+  if (gate.status !== "CLEARED") report.held++;
+
+  if (published && gate.status === "CLEARED") report.published++;
   else report.excluded++;
   void adapter;
   void stockTotal;

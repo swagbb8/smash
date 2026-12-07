@@ -11,7 +11,8 @@ export function isProductionStore(): boolean {
  * must use this, never a bare `published` check.
  */
 export function sellableProductWhere(): Prisma.ProductWhereInput {
-  const base: Prisma.ProductWhereInput = { published: true };
+  // complianceStatus: held, blocked and quarantined products are never sellable, whatever their published flag says.
+  const base: Prisma.ProductWhereInput = { published: true, complianceStatus: "CLEARED" };
   if (!isProductionStore()) return base;
   return {
     ...base,
@@ -31,8 +32,9 @@ export function sellableVariantWhere(): Prisma.VariantWhereInput {
  */
 export function sellableProductSql(alias: "p" = "p"): Prisma.Sql {
   const a = Prisma.raw(`"${alias}"`);
-  if (!isProductionStore()) return Prisma.sql`${a}."published" = true`;
-  return Prisma.sql`${a}."published" = true AND EXISTS (
+  const cleared = Prisma.sql`${a}."published" = true AND ${a}."complianceStatus" = 'CLEARED'`;
+  if (!isProductionStore()) return cleared;
+  return Prisma.sql`${cleared} AND EXISTS (
     SELECT 1 FROM "SupplierListing" sl
     JOIN "Supplier" ss ON ss."id" = sl."supplierId"
     WHERE sl."productId" = ${a}."id" AND sl."status" = 'PUBLISHED' AND ss."kind" <> 'MOCK'
