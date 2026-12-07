@@ -1,0 +1,15 @@
+# Drive automation from GitHub Actions when there is no always-on host. Copy to .github/workflows/automation.yml.
+# Add repository secrets SITE_URL (https://your-site) and CRON_SECRET (32+ characters, same value as on the host).
+# GitHub's minimum schedule is 5 minutes and runs can be delayed; the job leases make late or doubled runs harmless.
+name: automation
+on:
+  schedule: [{ cron: "*/5 * * * *" }]
+  workflow_dispatch: {}
+jobs:
+  tick:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          curl --fail-with-body -sS -X POST --max-time 290 \
+            -H "Authorization: Bearer ${{ secrets.CRON_SECRET }}" \
+            "${{ secrets.SITE_URL }}/api/cron?mode=due"
