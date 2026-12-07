@@ -34,9 +34,10 @@ export class CJAdapter implements SupplierAdapter {
   constructor(private readonly client: CJClient, private readonly countryCode = "US") {}
 
   async searchProducts(q: { keyword?: string; categoryId?: string; page: number; pageSize: number }): Promise<SupplierProductSummary[]> {
-    const res = await this.client.get<{ productList: Array<{
-      id: string; nameEn: string; bigImage?: string; sellPrice?: string | number; categoryName?: string;
-    }> }>(
+    type Item = { id: string; nameEn: string; bigImage?: string; sellPrice?: string | number; categoryName?: string; threeCategoryName?: string | null };
+    // The live listV2 response nests the items: data.content[].productList (seen 2026-12-07 with a real key).
+    // data.productList (as in older docs and our fixtures) is still accepted.
+    const res = await this.client.get<{ productList?: Item[]; content?: Array<{ productList?: Item[] }> }>(
       `/product/listV2?${new URLSearchParams({
         page: String(q.page),
         size: String(Math.min(100, q.pageSize)),
@@ -45,11 +46,12 @@ export class CJAdapter implements SupplierAdapter {
         ...(q.categoryId ? { categoryId: q.categoryId } : {}),
       })}`,
     );
-    return (res.data.productList ?? []).map((p) => ({
+    const items = res.data.productList ?? (res.data.content ?? []).flatMap((c) => c.productList ?? []);
+    return items.map((p) => ({
       externalId: p.id,
       title: p.nameEn,
       imageUrls: p.bigImage ? [p.bigImage] : [],
-      category: p.categoryName,
+      category: p.categoryName ?? p.threeCategoryName ?? undefined,
       sellPriceCents: toCents(p.sellPrice),
     }));
   }
@@ -68,7 +70,8 @@ export class CJAdapter implements SupplierAdapter {
         variantNameEn?: string;
         variantSellPrice?: string | number;
         variantWeight?: number;
-        inventories?: Array<{ totalInventory?: number }>;
+        inventories?: Array<{ totalInventory?: number }> | null;
+        inventoryNum?: number | null;
       }>;
     } | null>(`/product/query?${new URLSearchParams({ pid: externalId, countryCode: this.countryCode })}`);
     const p = res.data;
@@ -85,7 +88,8 @@ export class CJAdapter implements SupplierAdapter {
         sku: v.variantSku,
         optionLabel: v.variantNameEn ?? v.variantSku ?? v.vid,
         costCents: toCents(v.variantSellPrice),
-        stock: (v.inventories ?? []).reduce((s, i) => s + (i.totalInventory ?? 0), 0),
+        // Live responses carry inventoryNum and inventories: null; per-warehouse inventories are summed when present.
+        stock: v.inventories?.length ? v.inventories.reduce((s, i) => s + (i.totalInventory ?? 0), 0) : (v.inventoryNum ?? 0),
         weightGrams: v.variantWeight,
       })),
     };

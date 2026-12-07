@@ -54,6 +54,20 @@ describe("CJClient auth + throttle", () => {
     expect(Math.max(...sleeps)).toBeLessThanOrEqual(500);
   });
 
+  it("reads CJ's live response shapes (nested product list, inventoryNum on variants)", async () => {
+    const token = { code: 200, result: true, data: { accessToken: "A", refreshToken: "R", accessTokenExpiryDate: new Date(Date.now() + 1e9).toISOString() } };
+    const fetchImpl = async (url: string) => {
+      if (url.includes("getAccessToken")) return jsonRes(token);
+      if (url.includes("/product/listV2")) return jsonRes({ code: 200, result: true, data: { pageNumber: 1, totalRecords: 1, content: [{ productList: [{ id: "P1", nameEn: "Phone case", bigImage: "https://cf.example/a.jpg", sellPrice: "0.69 -- 4.12" }], keyWord: "phone case" }] } });
+      return jsonRes({ code: 200, result: true, data: { pid: "P1", productNameEn: "Phone case", productImageSet: ["https://cf.example/a.jpg"], sellPrice: "2.65", variants: [{ vid: "V1", variantSku: "S1", variantNameEn: "Black", variantSellPrice: 2.65, variantWeight: 120, inventories: null, inventoryNum: 15 }] } });
+    };
+    const adapter = new CJAdapter(new CJClient({ apiKey: "k", fetchImpl, sleep: async () => {} }));
+    const list = await adapter.searchProducts({ keyword: "phone case", page: 1, pageSize: 10 });
+    expect(list).toEqual([expect.objectContaining({ externalId: "P1", title: "Phone case", sellPriceCents: 69 })]);
+    const d = await adapter.getProduct("P1");
+    expect(d?.variants[0]).toMatchObject({ externalVariantId: "V1", costCents: 265, stock: 15, weightGrams: 120 });
+  });
+
   it("surfaces CJ error envelopes as non-retryable SupplierError", async () => {
     const fetchImpl = async (url: string) =>
       url.includes("getAccessToken")
