@@ -16,7 +16,14 @@ export interface EmailConfig {
 }
 
 export async function getEmailSettings(db: PrismaClient) {
-  return db.emailSettings.upsert({ where: { id: "singleton" }, update: {}, create: {} });
+  // find-then-create: parallel workers racing on the first call must not trip the primary key.
+  const found = await db.emailSettings.findUnique({ where: { id: "singleton" } });
+  if (found) return found;
+  try {
+    return await db.emailSettings.create({ data: { id: "singleton" } });
+  } catch {
+    return db.emailSettings.findUniqueOrThrow({ where: { id: "singleton" } });
+  }
 }
 
 export async function getEmailConfig(db: PrismaClient): Promise<EmailConfig> {
