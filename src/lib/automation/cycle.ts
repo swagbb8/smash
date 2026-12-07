@@ -6,28 +6,58 @@ import { repriceCatalog } from "./reprice";
 import { submitOrderToSuppliers, retryDueSupplierOrders, syncTracking } from "./fulfillment";
 import { retryStripeEvents } from "../payments/stripe-events";
 import { refreshTrendScores } from "../storefront/trending";
+import { withRateBudget, pruneRateWindows } from "./rate";
+import { detectStuckOrders } from "./stuck";
+import { pruneAutomationData, recoverStaleLeases } from "./jobs";
+import type { SupplierAdapter } from "../supplier/types";
 
-export type JobName = "discover" | "sync" | "reprice" | "fulfil" | "tracking" | "retry";
-export const JOB_NAMES: JobName[] = ["discover", "sync", "reprice", "fulfil", "tracking", "retry"];
+export type JobName = "discover" | "sync" | "reprice" | "fulfil" | "tracking" | "retry" | "watchdog";
+export const JOB_NAMES: JobName[] = ["discover", "sync", "reprice", "fulfil", "tracking", "retry", "watchdog"];
+
+/**
+ * Decides whether a job result means the job failed (and should be retried with backoff) rather than finished.
+ * Only a total failure counts: when every supplier errored, or nothing could be read at all. A partial failure is
+ * reported in the result but does not trip the retry/dead-letter machinery.
+ */
+export function failureOf(result: unknown): string | null {
+  if (!result || typeof result !== "object") return null;
+  const r = result as { skipped?: string; result?: unknown };
+  const body = "result" in r ? r.result : result;
+  const parts: unknown[] = Array.isArray(body) ? body : body && typeof body === "object" && Array.isArray((body as { imports?: unknown[] }).imports) ? (body as { imports: unknown[] }).imports : [];
+  if (parts.length === 0) return null;
+  const msgs: string[] = [];
+  for (const p of parts) {
+    const o = p as { error?: string; scanned?: number; checked?: number; errors?: ({ message?: string } | string)[] };
+    if (o?.error) { msgs.push(o.error); continue; }
+    const errs = (o?.errors ?? []).map((e) => (typeof e === "string" ? e : e.message ?? ""));
+    if (o?.scanned === 0 && errs.some((m) => m.startsWith("search failed") || m.startsWith("catalogue page failed"))) { msgs.push(errs[0]); continue; }
+    if (typeof o?.checked === "number" && o.checked > 0 && errs.length >= o.checked && !errs.some((m) => m.startsWith("time budget"))) { msgs.push(errs[0]); continue; }
+    return null; // at least one part worked
+  }
+  return msgs.slice(0, 3).join("; ") || null;
+}
 
 /**
  * Runs one automation job for every enabled supplier. Each supplier and each order is isolated,
  * so one failure is recorded and the rest continue. Nothing runs during an emergency shutdown.
  */
-export async function runJob(job: JobName, opts: { discoverBudgetMs?: number } = {}) {
+export async function runJob(job: JobName, opts: { discoverBudgetMs?: number; syncBudgetMs?: number } = {}) {
+  if (job === "watchdog") return runWatchdog();
   const controls = await getControls();
   if (controls.emergencyShutdown) return { job, skipped: "emergency shutdown active" };
-  const adapters = await getActiveAdapters();
+  // Every supplier read draws from a budget shared by all processes, so a worker, a cron call and the admin
+  // page together cannot exceed the supplier's rate limit.
+  const adapters = new Map<string, SupplierAdapter>([...(await getActiveAdapters())].map(([k, a]) => [k, withRateBudget(db, a)]));
   const isolate = <T>(label: string, p: Promise<T>) => p.catch((e) => ({ error: `${label}: ${(e as Error).message}` }));
   let result: unknown;
   if (job === "discover") {
     const deadline = Date.now() + (opts.discoverBudgetMs ?? 20 * 60_000);
-    const imports = await Promise.all([...adapters.values()].map((a) => isolate(a.code, importFromSupplier(db, a, { deadline }))));
+    const imports = await Promise.all([...adapters.values()].map((a) => isolate(a.code, importFromSupplier(db, a, { deadline, resume: true }))));
     // Trending follows paid orders, so it refreshes with discovery. It has no scheduler of its own.
     const trending = await isolate("trending", refreshTrendScores(db));
     result = { imports, trending };
   } else if (job === "sync") {
-    result = await Promise.all([...adapters.values()].map((a) => isolate(a.code, syncSupplierInventory(db, a))));
+    result = await Promise.all([...adapters.values()].map((a) => isolate(a.code, syncSupplierInventory(db, a, undefined, { deadline: Date.now() + (opts.syncBudgetMs ?? 8 * 60_000) }))));
   } else if (job === "reprice") {
     result = await isolate("reprice", repriceCatalog(db));
   } else if (job === "fulfil") {
@@ -47,4 +77,13 @@ export async function runJob(job: JobName, opts: { discoverBudgetMs?: number } =
   }
   await db.auditLog.create({ data: { actor: "worker", action: `job.${job}`, detail: { suppliers: [...adapters.keys()], result: JSON.parse(JSON.stringify(result)) } } }).catch(() => {});
   return { job, result };
+}
+
+/** Housekeeping and detection that must keep working even during an emergency shutdown. Read-only toward suppliers. */
+export async function runWatchdog() {
+  const recovered = await recoverStaleLeases(db);
+  const stuck = await detectStuckOrders(db);
+  const pruned = { ...(await pruneAutomationData(db)), rateWindows: await pruneRateWindows(db) };
+  const result = { recoveredLeases: recovered, stuck: { paidNoSupplierOrder: stuck.paidNoSupplierOrder.length, pendingSupplierOrders: stuck.pendingSupplierOrders.length, unshipped: stuck.unshipped.length, flagged: stuck.flagged.length }, pruned };
+  return { job: "watchdog" as const, result };
 }
