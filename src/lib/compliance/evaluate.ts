@@ -16,11 +16,25 @@ export interface ComplianceOutcome { status: ComplianceStatus; reasons: Reason[]
 
 const RANK: Record<ComplianceStatus, number> = { CLEARED: 0, HELD: 1, BLOCKED: 2, QUARANTINED: 3 };
 
-async function setCase(db: PrismaClient, productId: string, kind: string, reasons: Reason[]) {
+/** JSON comparison that ignores key order (Postgres jsonb does not keep it). */
+function stable(v: unknown): string {
+  if (Array.isArray(v)) return `[${v.map(stable).join(",")}]`;
+  if (v && typeof v === "object") return `{${Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${stable((v as Record<string, unknown>)[k])}`).join(",")}}`;
+  return JSON.stringify(v ?? null);
+}
+
+type CaseRow = { id: string; kind: string; status: string; reasons: unknown };
+
+/** Writes a case only when something changed, so re-evaluating an unchanged product costs no writes. */
+async function setCase(db: PrismaClient, productId: string, kind: string, reasons: Reason[], existing: CaseRow | undefined) {
   if (reasons.length === 0) {
-    await db.complianceCase.updateMany({ where: { productId, kind, status: "OPEN" }, data: { status: "RESOLVED", resolvedAt: new Date(), resolvedBy: "system", note: "checks now pass" } });
+    if (existing?.status === "OPEN") {
+      await db.complianceCase.update({ where: { id: existing.id }, data: { status: "RESOLVED", resolvedAt: new Date(), resolvedBy: "system", note: "checks now pass" } });
+    }
     return;
   }
+  const same = existing?.status === "OPEN" && stable(existing.reasons) === stable(reasons);
+  if (same) return;
   const json = reasons as unknown as Prisma.InputJsonValue;
   await db.complianceCase.upsert({
     where: { productId_kind: { productId, kind } },
@@ -40,10 +54,12 @@ export async function refreshProductCompliance(db: PrismaClient, productId: stri
       category: true,
       listings: { select: { supplierCategory: true, rawPayload: true, status: true } },
       complianceOverrides: { where: { revokedAt: null }, select: { ruleId: true } },
-      complianceCases: { where: { kind: "RECALL", status: "OPEN" }, select: { id: true } },
+      complianceCases: { select: { id: true, kind: true, status: true, reasons: true } },
     },
   });
   const previous = p.complianceStatus as ComplianceStatus;
+  const caseOf = (kind: string) => p.complianceCases.find((c) => c.kind === kind);
+  const recallOpen = caseOf("RECALL")?.status === "OPEN";
   const overridden = new Set(p.complianceOverrides.map((o) => o.ruleId));
 
   const stored = p.listings.map((l) => (l.rawPayload ?? {}) as { restricted?: boolean; recalled?: boolean });
@@ -78,11 +94,11 @@ export async function refreshProductCompliance(db: PrismaClient, productId: stri
   }).filter((m) => m.severity === "HARD" || !overridden.has(m.ruleId));
   const neverSell: Reason[] = matches.map((m) => ({ source: "NEVER_SELL", code: m.ruleId, severity: m.severity, message: `${m.label}: matched "${m.matched}"${m.severity === "HARD" ? " (hard block)" : ""}` }));
 
-  const recall: Reason[] = p.complianceCases.length ? [{ source: "RECALL", code: "recall-match", message: p.quarantineReason ?? "matched a recall notice" }] : [];
+  const recall: Reason[] = recallOpen ? [{ source: "RECALL", code: "recall-match", message: p.quarantineReason ?? "matched a recall notice" }] : [];
 
-  await setCase(db, p.id, "CATEGORY", category);
-  await setCase(db, p.id, "INGESTIBLE", ingestible);
-  await setCase(db, p.id, "NEVER_SELL", neverSell);
+  await setCase(db, p.id, "CATEGORY", category, caseOf("CATEGORY"));
+  await setCase(db, p.id, "INGESTIBLE", ingestible, caseOf("INGESTIBLE"));
+  await setCase(db, p.id, "NEVER_SELL", neverSell, caseOf("NEVER_SELL"));
 
   let status: ComplianceStatus = "CLEARED";
   const bump = (s: ComplianceStatus) => { if (RANK[s] > RANK[status]) status = s; };

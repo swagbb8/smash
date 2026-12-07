@@ -13,7 +13,8 @@ import { submitOrderToSuppliers } from "../automation/fulfillment";
 import { MockSupplier } from "../supplier/mock/adapter";
 import { queryProducts } from "../storefront/search";
 import { sellableProductWhere, sellableVariantWhere } from "../storefront/visibility";
-import type { SupplierProductDetail } from "../supplier/types";
+import type { SupplierAdapter, SupplierProductDetail } from "../supplier/types";
+import { rowsToProducts } from "../supplier/feed/adapter";
 
 const URL = process.env.TEST_DATABASE_URL ?? "postgresql://smash:smash_dev@localhost:5432/smash_market_test?schema=public";
 const db = new PrismaClient({ datasources: { db: { url: URL } } });
@@ -242,6 +243,43 @@ describe("ingestible gate wired into import", () => {
     const after = await db.product.findUniqueOrThrow({ where: { id: p.id } });
     expect(after.ingredients).toBe("Owner edited list");
     expect(after.netQuantity).toBe("300 g");
+  });
+});
+
+describe("both import paths go through the gate", () => {
+  it("the catalogue-cursor walk (listCatalogPage) holds and blocks exactly like the keyword walk", async () => {
+    const items = [
+      detail("W1", "Plain steel pliers", "Tools"),
+      detail("W2", "Disposable vape 5000 puffs", "Tools"),
+      detail("W3", "Creatine Monohydrate 500g", "Supplements"),
+      detail("W4", "Chocolate Whey Protein 5lb", "Protein Powder", { compliance: FULL_SUPP }),
+    ];
+    const adapter = {
+      code: "walker", name: "Walker", supportsNeutralPackaging: false,
+      searchProducts: async () => { throw new Error("keyword path must not be used"); },
+      getProduct: async (id: string) => items.find((i) => i.externalId === id) ?? null,
+      getFreight: async () => [{ method: "std", costCents: 300, minDays: 3, maxDays: 7 }],
+      createOrder: async () => { throw new Error("not used"); }, getTracking: async () => null, cancelOrder: async () => {},
+      listCatalogPage: async (cursor: string | null) => (cursor === null ? { items: items.slice(0, 2), nextCursor: "2" } : { items: items.slice(2), nextCursor: null }),
+    } as unknown as SupplierAdapter;
+    const r = await importFromSupplier(db, adapter, { pageSize: 2 });
+    expect(r.scanned).toBe(4);
+    expect(r.held).toBe(2);
+    const st = Object.fromEntries((await db.product.findMany()).map((p) => [p.title, p.complianceStatus]));
+    expect(st).toMatchObject({ "Plain steel pliers": "CLEARED", "Disposable vape 5000 puffs": "BLOCKED", "Creatine Monohydrate 500g": "HELD", "Chocolate Whey Protein 5lb": "CLEARED" });
+  });
+
+  it("feed mapping passes product-safety columns through to the gate", async () => {
+    const { products } = rowsToProducts([
+      { id: "1", title: "Lime Energy Drink 12 Pack", cost: "9.00", stock: "20", img: "https://img.example.com/1.jpg", cat: "Energy Drinks", ing: "Water, caffeine", alg: "none-listed", net: "12 x 12 fl oz", mfr: "Acme Beverage", caf: "0", gtin: "0-12345-67890-5" },
+    ], { format: "csv", idField: "id", titleField: "title", priceField: "cost", stockField: "stock", imageField: "img", categoryField: "cat", ingredientsField: "ing", allergensField: "alg", netQuantityField: "net", manufacturerField: "mfr", caffeineMgField: "caf", upcField: "gtin" });
+    expect(products[0].compliance).toMatchObject({ ingredients: "Water, caffeine", netQuantity: "12 x 12 fl oz", manufacturer: "Acme Beverage", caffeineMg: 0, upc: "0-12345-67890-5" });
+    const { products: bare } = rowsToProducts([{ id: "2", title: "Mug", cost: "3", img: "https://img.example.com/2.jpg" }], { format: "csv", idField: "id", titleField: "title", priceField: "cost", imageField: "img" });
+    expect(bare[0].compliance).toBeUndefined();
+    await import1(products.map((p) => ({ ...p, externalId: `F-${p.externalId}` })));
+    const p = await byTitle("Lime Energy Drink 12 Pack");
+    expect(p.upc).toBe("012345678905");
+    expect(p.caffeineDeclared).toBe(true);
   });
 });
 

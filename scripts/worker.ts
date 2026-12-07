@@ -1,50 +1,24 @@
-// Long-running background worker. Start it on any always-on host (VPS, container or Netlify-compatible
-// scheduler). It keeps the business running with the owner's browser closed.
-//   npx tsx scripts/worker.ts
-// Stops cleanly on SIGINT/SIGTERM. Each job waits for the previous run of the same job to finish.
-import { runJob, type JobName } from "../src/lib/automation/cycle";
+// Always-on automation worker. Run it on any host that stays up (VPS, Docker, systemd, a spare PC):
+//   npm run worker
+// It polls the database for due jobs (fulfil, retry, sync, tracking, reprice, discover, watchdog) and runs them
+// under leases with retries and backoff. Safe to run more than one copy and safe to kill at any moment: a job whose
+// process dies is recovered when its lease expires. SIGTERM/SIGINT stop it cleanly (running jobs finish first).
 import { db } from "../src/lib/db";
+import { startWorker } from "../src/lib/automation/worker-loop";
+import { JOB_POLICIES } from "../src/lib/automation/jobs";
 
-const SCHEDULE: Record<JobName, number> = {
-  fulfil: 2 * 60_000,
-  sync: 15 * 60_000,
-  reprice: 60 * 60_000,
-  tracking: 30 * 60_000,
-  retry: 2 * 60_000,
-  discover: 6 * 60 * 60_000,
-  recalls: 6 * 60 * 60_000,
-};
+const worker = startWorker({ pollMs: Number(process.env.WORKER_POLL_MS) || 5_000, log: (m) => console.log(m) });
 
-const running = new Set<JobName>();
-let stopping = false;
-const timers: NodeJS.Timeout[] = [];
-
-async function tick(job: JobName) {
-  if (stopping || running.has(job)) return;
-  running.add(job);
-  try {
-    const r = await runJob(job);
-    console.log(new Date().toISOString(), job, JSON.stringify(r).slice(0, 300));
-  } catch (e) {
-    console.error(new Date().toISOString(), job, "failed:", (e as Error).message);
-  } finally {
-    running.delete(job);
-  }
-}
-
-for (const job of Object.keys(SCHEDULE) as JobName[]) {
-  void tick(job);
-  timers.push(setInterval(() => void tick(job), SCHEDULE[job]));
-}
-
-async function shutdown() {
-  stopping = true;
-  timers.forEach(clearInterval);
-  const started = Date.now();
-  while (running.size > 0 && Date.now() - started < 60_000) await new Promise((r) => setTimeout(r, 500));
+let shuttingDown = false;
+async function shutdown(signal: string) {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  console.log(`${signal} received: finishing running jobs (${worker.inflight().join(", ") || "none"})`);
+  const left = await worker.stop(Number(process.env.WORKER_SHUTDOWN_GRACE_MS) || 60_000);
+  if (left.length) console.log(`still running after the grace period: ${left.join(", ")}; their leases will expire and another process will recover them`);
   await db.$disconnect();
   process.exit(0);
 }
-process.on("SIGINT", shutdown);
-process.on("SIGTERM", shutdown);
-console.log("SMASH worker started", Object.entries(SCHEDULE).map(([k, v]) => `${k} every ${v / 60000} min`).join(", "));
+process.on("SIGINT", () => void shutdown("SIGINT"));
+process.on("SIGTERM", () => void shutdown("SIGTERM"));
+console.log("SMASH worker started", worker.owner, Object.entries(JOB_POLICIES).map(([k, v]) => `${k} every ${v.intervalMs / 60000} min`).join(", "));

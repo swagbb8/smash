@@ -5,9 +5,30 @@ import { testCJCredentials } from "./cj/credentials";
 import { CJClient } from "./cj/client";
 import { CJAdapter } from "./cj/adapter";
 import { GenericFeedAdapter, type FeedMapping } from "./feed/adapter";
+import { validateMapping } from "./feed/mapping";
+import { PrintfulAdapter } from "./printful/adapter";
+import { PrintifyAdapter } from "./printify/adapter";
+import { BigBuyAdapter } from "./bigbuy/adapter";
+import { SuplifulAdapter } from "./supliful/adapter";
 import { MockSupplier } from "./mock/adapter";
 import type { SupplierAdapter } from "./types";
 import { importFromSupplier, type ImportReport } from "../automation/import";
+
+export type HonestStatus = "Not connected" | "Connected-untested" | "Verified" | "Test failed";
+
+/**
+ * Verified only when a test against the supplier's real API has passed (the DB flag is set solely by testConnection).
+ * Saved credentials alone are "Connected-untested"; nothing is "Verified" because code exists.
+ */
+export function honestStatus(connectionStatus: string, kind: string): HonestStatus {
+  if (kind === "MOCK") return "Verified";
+  if (connectionStatus === "CONNECTED") return "Verified";
+  if (connectionStatus === "ERROR") return "Test failed";
+  if (connectionStatus === "CREDENTIALS_SAVED") return "Connected-untested";
+  return "Not connected";
+}
+
+const flag = (v: string | undefined) => v?.trim().toLowerCase() === "true";
 
 export const SYNC_INTERVALS = [0, 15, 60, 360, 1440] as const;
 
@@ -21,6 +42,13 @@ export interface ConnectionView {
   notes: string;
   credentials: { key: string; label: string; help?: string; secret: boolean; saved: boolean; preview?: string }[];
   connectionStatus: string;
+  /** Honest label: Not connected | Connected-untested | Verified | Test failed. */
+  status: HonestStatus;
+  docsUrl?: string;
+  ownerSteps: string[];
+  rateLimit?: string;
+  implementation: string;
+  departments: string[];
   enabled: boolean;
   lastTestAt: string | null;
   lastTestMessage: string | null;
@@ -52,9 +80,12 @@ export async function saveCredentials(db: PrismaClient, code: string, input: Bun
   for (const f of def.credentials) {
     if (!f.optional && !next[f.key]) throw new Error(`${f.label} is required`);
   }
-  if (input.feedMapping !== undefined) {
+  if (code === "bigbuy" && !(Number(next.fxRate) > 0)) throw new Error("EUR to USD rate must be a positive number");
+  if (code === "supliful" && next.shippingEstimateUsd && !(Number(next.shippingEstimateUsd) >= 0)) throw new Error("shipping estimate must be a number");
+  if (input.feedMapping !== undefined && input.feedMapping.trim() !== "") {
     if (def.adapter !== "generic-feed") throw new Error("field mapping applies to feed connectors only");
-    JSON.parse(input.feedMapping); // throws on invalid JSON
+    const errs = validateMapping(JSON.parse(input.feedMapping)); // JSON.parse throws on invalid JSON
+    if (errs.length) throw new Error(`field mapping: ${errs.join("; ")}`);
     next.feedMapping = input.feedMapping;
   }
   const supplier = await db.supplier.upsert({
@@ -75,6 +106,22 @@ export async function buildAdapterFor(db: PrismaClient, code: string, fetchImpl?
   if (def.code === "cj") {
     if (!bundle.apiKey) return null;
     return new CJAdapter(new CJClient({ apiKey: bundle.apiKey, requestsPerSecond: 1, fetchImpl: fetchImpl as never }), "US");
+  }
+  if (def.code === "printful") {
+    if (!bundle.token) return null;
+    return new PrintfulAdapter({ token: bundle.token, storeId: bundle.storeId, autoConfirm: flag(bundle.autoConfirm), fetchImpl });
+  }
+  if (def.code === "printify") {
+    if (!bundle.token) return null;
+    return new PrintifyAdapter({ token: bundle.token, shopId: bundle.shopId, autoSubmit: flag(bundle.autoSubmit), fetchImpl });
+  }
+  if (def.code === "bigbuy") {
+    if (!bundle.apiKey) return null;
+    return new BigBuyAdapter({ apiKey: bundle.apiKey, fxRate: Number(bundle.fxRate), sandbox: flag(bundle.sandbox), allowOrders: flag(bundle.allowOrders), quotePostcode: bundle.quotePostcode, fetchImpl });
+  }
+  if (def.code === "supliful") {
+    if (!bundle.apiKey) return null;
+    return new SuplifulAdapter({ apiKey: bundle.apiKey, allowOrders: flag(bundle.allowOrders), testMode: flag(bundle.testMode), shippingEstimateUsd: bundle.shippingEstimateUsd ? Number(bundle.shippingEstimateUsd) : undefined, fetchImpl });
   }
   if (def.adapter === "generic-feed") {
     if (!bundle.feedUrl || !bundle.feedMapping) return null;
@@ -99,12 +146,12 @@ export async function testConnection(db: PrismaClient, code: string, fetchImpl?:
       const bundle = await readBundle(db, code);
       const r = await testCJCredentials(bundle.apiKey ?? "", fetchImpl);
       ok = r.ok; message = r.message;
-    } else if (def.adapter === "generic-feed") {
+    } else if (def.adapter !== "planned") {
       const adapter = await buildAdapterFor(db, code, fetchImpl);
-      if (!adapter) throw new Error("feed URL and field mapping are required");
-      const products = await (adapter as GenericFeedAdapter).load();
-      ok = products.length > 0;
-      message = ok ? `Feed readable: ${products.length} valid products` : "Feed read but no valid products found; check the field mapping";
+      if (!adapter) throw new Error(def.adapter === "generic-feed" ? "feed URL and field mapping are required" : "required credentials are missing");
+      if (!adapter.probeConnection) throw new Error("this adapter has no read-only connection probe");
+      const r = await adapter.probeConnection();
+      ok = r.ok; message = r.message;
     } else {
       ok = false;
       message = "No adapter is implemented for this supplier yet. It cannot be connected or tested.";
@@ -115,7 +162,7 @@ export async function testConnection(db: PrismaClient, code: string, fetchImpl?:
   }
   await db.supplier.updateMany({
     where: { code },
-    data: { connectionStatus: ok ? "CONNECTED" : "ERROR", lastTestAt: new Date(), lastTestMessage: message.slice(0, 500), enabled: ok ? undefined : false },
+    data: { connectionStatus: ok ? "CONNECTED" : "ERROR", lastTestOk: ok, lastTestAt: new Date(), lastTestMessage: message.slice(0, 500), enabled: ok ? undefined : false },
   });
   await db.auditLog.create({ data: { actor: "owner", action: "supplier.test", detail: { code, ok } } });
   return { ok, message };
@@ -143,7 +190,12 @@ export async function runImport(db: PrismaClient, code: string, fetchImpl?: type
   if (!row.enabled && row.kind !== "MOCK") throw new Error("enable this supplier before importing");
   const adapter = await buildAdapterFor(db, code, fetchImpl);
   if (!adapter) throw new Error("no adapter available for this supplier");
-  const report = await importFromSupplier(db, adapter, { pagesPerKeyword: 1, pageSize: 50 });
+  const resumable = !!adapter.listCatalogPage;
+  const report = await importFromSupplier(db, adapter, {
+    pagesPerKeyword: resumable ? undefined : 1,
+    pageSize: 50,
+    deadline: resumable ? Date.now() + 10 * 60_000 : undefined,
+  });
   const published = await db.supplierListing.count({ where: { supplierId: row.id, status: "PUBLISHED" } });
   const summary = `scanned ${report.scanned}, published ${report.published}, excluded ${report.excluded}, errors ${report.errors.length}`;
   await db.supplier.update({
@@ -187,6 +239,12 @@ export async function connectionViews(db: PrismaClient): Promise<ConnectionView[
         saved: !!bundle[f.key], preview: f.secret ? masked[f.key] : displayPreview(bundle[f.key]),
       })),
       connectionStatus: def.kind === "MOCK" ? "CONNECTED" : row?.connectionStatus ?? "NOT_CONFIGURED",
+      status: honestStatus(row?.connectionStatus ?? "NOT_CONFIGURED", def.kind),
+      docsUrl: def.docsUrl,
+      ownerSteps: def.ownerSteps ?? [],
+      rateLimit: def.rateLimit,
+      implementation: def.implementation ?? (def.kind === "MOCK" ? "none" : "none"),
+      departments: def.departments ?? [],
       enabled: row?.enabled ?? def.kind === "MOCK",
       lastTestAt: row?.lastTestAt?.toISOString() ?? null,
       lastTestMessage: row?.lastTestMessage ?? null,
@@ -196,4 +254,23 @@ export async function connectionViews(db: PrismaClient): Promise<ConnectionView[
       availableProductCount: row?.availableProductCount ?? 0,
     };
   }));
+}
+
+/** Downloads the saved feed (hardened fetch) so the mapping screen can list columns and preview. */
+export async function loadFeedText(db: PrismaClient, code: string, fetchImpl?: typeof fetch): Promise<string> {
+  const def = definitionFor(code);
+  if (!def || def.adapter !== "generic-feed") throw new Error("not a feed connector");
+  const bundle = await readBundle(db, code);
+  if (!bundle.feedUrl) throw new Error("save the feed URL first");
+  const { safeFeedFetch, checkFeedUrl } = await import("./feed/safe-fetch");
+  checkFeedUrl(bundle.feedUrl);
+  const f = (fetchImpl as unknown as (u: string, i?: RequestInit) => Promise<Response>) ?? safeFeedFetch;
+  const res = await f(bundle.feedUrl, { headers: bundle.authHeader ? { Authorization: bundle.authHeader } : {} });
+  if (!res.ok) throw new Error(`feed HTTP ${res.status}`);
+  return res.text();
+}
+
+export async function readSavedMapping(db: PrismaClient, code: string): Promise<FeedMapping | null> {
+  const b = await readBundle(db, code);
+  return b.feedMapping ? (JSON.parse(b.feedMapping) as FeedMapping) : null;
 }

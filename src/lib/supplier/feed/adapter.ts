@@ -1,5 +1,5 @@
 import type {
-  FreightQuote, FreightRequest, SupplierAdapter, SupplierOrderRequest, SupplierOrderResult,
+  CatalogPage, ConnectionProbe, FreightQuote, FreightRequest, SupplierAdapter, SupplierOrderRequest, SupplierOrderResult,
   SupplierProductDetail, SupplierProductSummary, SupplierTracking,
 } from "../types";
 import { SupplierError } from "../types";
@@ -14,9 +14,12 @@ export interface FeedMapping {
   format: "csv" | "json" | "xml";
   idField: string;      // product/variant id column or key
   titleField: string;
-  priceField: string;   // supplier cost in dollars
-  stockField: string;
-  imageField?: string;  // may contain one URL
+  priceField: string;   // supplier cost; "12.50", "12,50", "$12.50" and "12.50 USD" are all accepted
+  stockField?: string;  // a number, or text such as "in stock" / "out of stock". Omit if the feed has no stock column
+  stockDefault?: number; // used when there is no stock column (default 0 = unavailable, the safe choice)
+  imageField?: string;  // may contain one URL, or several joined by imageSeparator
+  imageFields?: string[]; // extra image columns (image_2, image_3 ...)
+  imageSeparator?: string; // default "|" ("," and ";" also split when this is unset)
   skuField?: string;
   categoryField?: string;
   descriptionField?: string;
@@ -24,7 +27,20 @@ export interface FeedMapping {
   brandField?: string;
   restrictedField?: string; // truthy value = restricted
   recalledField?: string;
+  // Product-safety columns (optional). Ingestible products without them are held by the compliance gate.
+  upcField?: string;
+  ingredientsField?: string;
+  allergensField?: string; // comma or semicolon separated; an empty cell is NOT taken as "no allergens"
+  netQuantityField?: string;
+  manufacturerField?: string;
+  caffeineMgField?: string;
   listField?: string;   // JSON: path to the array, e.g. "data.items". XML: repeated item tag, e.g. "item"
+  groupField?: string;  // rows sharing this value become variants of ONE product (parent id / handle)
+  optionFields?: string[]; // columns joined into the variant label, e.g. ["color", "size"]
+  decimalComma?: boolean;  // prices like "12,50" (European)
+  priceMultiplier?: number; // currency conversion or cost adjustment applied to the price column (default 1)
+  shippingUsd?: number;    // flat shipping estimate per order for this feed (feeds rarely include freight)
+  deliveryDaysMax?: number;
 }
 
 export type FetchLike = (url: string, init?: RequestInit) => Promise<Response>;
@@ -73,35 +89,99 @@ export function parseFeed(text: string, m: FeedMapping): Record<string, string>[
 
 const truthy = (v: string | undefined) => !!v && !["0", "false", "no", "n", ""].includes(v.trim().toLowerCase());
 
+/** Parses "12.50", "12,50", "$1,299.00", "12.50 USD" into a number, or NaN. */
+export function parsePrice(raw: string | undefined, decimalComma = false): number {
+  if (!raw) return NaN;
+  const m = raw.replace(/\s/g, "").match(/-?[\d.,]+/);
+  if (!m) return NaN;
+  let t = m[0];
+  if (decimalComma) t = t.replace(/\./g, "").replace(",", ".");
+  else if (/^\d{1,3}(,\d{3})+(\.\d+)?$/.test(t)) t = t.replace(/,/g, "");
+  else t = t.replace(/,/g, ".");
+  return Number(t);
+}
+
+/** Parses stock from a number or common availability words. Unknown text counts as 0 (never assume stock). */
+export function parseStock(raw: string | undefined, fallback = 0): number {
+  if (raw === undefined || raw === "") return fallback;
+  const n = Number(raw);
+  if (Number.isFinite(n)) return Math.max(0, Math.floor(n));
+  const t = raw.trim().toLowerCase();
+  if (/out[\s_-]?of[\s_-]?stock|unavailable|sold[\s_-]?out|discontinued|^no$|^false$|backorder|preorder/.test(t)) return 0;
+  if (/in[\s_-]?stock|available|^yes$|^true$/.test(t)) return 999;
+  return 0;
+}
+
+function imagesOf(r: Record<string, string>, m: FeedMapping): string[] {
+  const raw = [m.imageField, ...(m.imageFields ?? [])].filter((f): f is string => !!f).map((f) => r[f] ?? "");
+  const seps = m.imageSeparator ? [m.imageSeparator] : ["|", ";", ","];
+  const out: string[] = [];
+  for (const v of raw) {
+    let parts = [v];
+    for (const sep of seps) parts = parts.flatMap((x) => x.split(sep));
+    for (const u of parts.map((x) => x.trim())) if (/^https:\/\//.test(u) && !out.includes(u)) out.push(u);
+  }
+  return out;
+}
+
 /** Converts feed rows to supplier products. Rows missing an id, title or valid price are skipped and counted. */
+function complianceOf(r: Record<string, string>, m: FeedMapping): SupplierProductDetail["compliance"] {
+  const get = (k?: string) => (k ? (r[k] ?? "").trim() : "");
+  const c: NonNullable<SupplierProductDetail["compliance"]> = {};
+  if (get(m.upcField)) c.upc = get(m.upcField);
+  if (get(m.ingredientsField)) c.ingredients = get(m.ingredientsField);
+  if (get(m.allergensField)) c.allergens = get(m.allergensField).split(/[;,]/).map((x) => x.trim()).filter(Boolean);
+  if (get(m.netQuantityField)) c.netQuantity = get(m.netQuantityField);
+  if (get(m.manufacturerField)) c.manufacturer = get(m.manufacturerField);
+  const caf = get(m.caffeineMgField);
+  if (caf && Number.isFinite(Number(caf))) c.caffeineMg = Number(caf);
+  return Object.keys(c).length ? c : undefined;
+}
+
 export function rowsToProducts(rows: Record<string, string>[], m: FeedMapping) {
   const products: SupplierProductDetail[] = [];
+  const byGroup = new Map<string, SupplierProductDetail>();
   let skipped = 0;
+  const mult = m.priceMultiplier && m.priceMultiplier > 0 ? m.priceMultiplier : 1;
   for (const r of rows) {
     const id = r[m.idField];
     const title = r[m.titleField];
-    const price = Number(r[m.priceField]);
+    const price = parsePrice(r[m.priceField], m.decimalComma) * mult;
     if (!id || !title || !Number.isFinite(price) || price <= 0) { skipped++; continue; }
-    const stock = Math.max(0, Math.floor(Number(r[m.stockField]) || 0));
-    products.push({
-      externalId: id,
+    const stock = parseStock(m.stockField ? r[m.stockField] : undefined, m.stockDefault ?? 0);
+    const costCents = Math.round(price * 100);
+    const label = (m.optionFields ?? []).map((f) => r[f]).filter(Boolean).join(" / ") || "Standard";
+    const variant = {
+      externalVariantId: m.skuField && r[m.skuField] ? r[m.skuField] : id,
+      sku: m.skuField ? r[m.skuField] || undefined : undefined,
+      optionLabel: label,
+      costCents,
+      stock,
+      weightGrams: m.weightField ? Number(r[m.weightField]) || undefined : undefined,
+    };
+    const groupKey = m.groupField ? r[m.groupField] : "";
+    const existing = groupKey ? byGroup.get(groupKey) : undefined;
+    if (existing) {
+      if (!existing.variants.some((v) => v.externalVariantId === variant.externalVariantId)) existing.variants.push(variant);
+      for (const u of imagesOf(r, m)) if (!existing.imageUrls.includes(u)) existing.imageUrls.push(u);
+      existing.sellPriceCents = Math.min(existing.sellPriceCents, costCents);
+      continue;
+    }
+    const p: SupplierProductDetail = {
+      externalId: groupKey || id,
       title,
       description: m.descriptionField ? r[m.descriptionField] ?? "" : "",
-      imageUrls: m.imageField && r[m.imageField] && /^https:\/\//.test(r[m.imageField]) ? [r[m.imageField]] : [],
+      imageUrls: imagesOf(r, m),
       category: m.categoryField ? r[m.categoryField] || undefined : undefined,
       brand: m.brandField ? r[m.brandField] || undefined : undefined,
-      sellPriceCents: Math.round(price * 100),
-      variants: [{
-        externalVariantId: m.skuField && r[m.skuField] ? r[m.skuField] : id,
-        sku: m.skuField ? r[m.skuField] : undefined,
-        optionLabel: "Standard",
-        costCents: Math.round(price * 100),
-        stock,
-        weightGrams: m.weightField ? Number(r[m.weightField]) || undefined : undefined,
-      }],
+      sellPriceCents: costCents,
+      variants: [variant],
       restricted: m.restrictedField ? truthy(r[m.restrictedField]) : false,
       recalled: m.recalledField ? truthy(r[m.recalledField]) : false,
-    });
+      compliance: complianceOf(r, m),
+    };
+    if (groupKey) byGroup.set(groupKey, p);
+    products.push(p);
   }
   return { products, skipped };
 }
@@ -152,8 +232,31 @@ export class GenericFeedAdapter implements SupplierAdapter {
     return (await this.ensure()).find((p) => p.externalId === externalId) ?? null;
   }
   async getFreight(_req: FreightRequest): Promise<FreightQuote[]> {
-    // Feeds rarely include freight. Shipping must come from the shipping-weight module, not guessed here.
+    // Feeds rarely include freight. Only an owner-entered flat estimate is used; otherwise no quote is given.
+    if (this.mapping.shippingUsd && this.mapping.shippingUsd > 0) {
+      return [{ method: "Flat estimate (owner-entered)", costCents: Math.round(this.mapping.shippingUsd * 100), maxDays: this.mapping.deliveryDaysMax }];
+    }
     return [];
+  }
+
+  /** Cursor = row offset into the parsed feed. A restarted process re-downloads the file and continues from the offset. */
+  async listCatalogPage(cursor: string | null, pageSize: number): Promise<CatalogPage> {
+    const all = await this.ensure();
+    const off = cursor ? Number(cursor) : 0;
+    if (!Number.isInteger(off) || off < 0) throw new SupplierError("invalid feed cursor", this.code, false);
+    const items = all.slice(off, off + pageSize);
+    return { items, nextCursor: off + items.length >= all.length ? null : String(off + items.length) };
+  }
+
+  async probeConnection(): Promise<ConnectionProbe> {
+    try {
+      const products = await this.load();
+      return products.length > 0
+        ? { ok: true, message: `Feed readable: ${products.length} valid products` }
+        : { ok: false, message: "Feed read but no valid products found; check the field mapping" };
+    } catch (e) {
+      return { ok: false, message: (e as Error).message };
+    }
   }
   async createOrder(_req: SupplierOrderRequest): Promise<SupplierOrderResult> {
     throw new SupplierError("feed suppliers cannot receive orders; place the order with the supplier manually", this.code, false);
