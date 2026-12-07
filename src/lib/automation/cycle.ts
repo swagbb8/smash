@@ -15,30 +15,33 @@ import { pruneAuthTokens } from "../accounts/tokens";
 import { withRateBudget, pruneRateWindows } from "./rate";
 import { detectStuckOrders } from "./stuck";
 import { pruneAutomationData, recoverStaleLeases } from "./jobs";
+import { getAutomationSettings } from "./limits";
+import { scanOrderFailures } from "./order-failures";
+import { scoreSuppliers } from "./reliability";
 import type { SupplierAdapter } from "../supplier/types";
+import { partFailure, runForSupplier } from "./supplier-health";
 
-export type JobName = "discover" | "sync" | "reprice" | "fulfil" | "tracking" | "retry" | "watchdog" | "email" | "recalls";
-export const JOB_NAMES: JobName[] = ["discover", "sync", "reprice", "fulfil", "tracking", "retry", "watchdog", "email", "recalls"];
+import { JOB_NAMES, type JobName } from "./cycle-names";
+export { JOB_NAMES, type JobName };
 
 /**
  * Decides whether a job result means the job failed (and should be retried with backoff) rather than finished.
- * Only a total failure counts: when every supplier errored, or nothing could be read at all. A partial failure is
- * reported in the result but does not trip the retry/dead-letter machinery.
+ * Only a total failure counts: every supplier that ran errored, or nothing could be read at all. A partial failure
+ * (one supplier down) is handled per supplier (supplier-health.ts) and does not trip the job-level retry/dead-letter.
+ * Suppliers skipped because they are backing off or dead-lettered are ignored.
  */
 export function failureOf(result: unknown): string | null {
   if (!result || typeof result !== "object") return null;
   const r = result as { skipped?: string; result?: unknown };
   const body = "result" in r ? r.result : result;
   const parts: unknown[] = Array.isArray(body) ? body : body && typeof body === "object" && Array.isArray((body as { imports?: unknown[] }).imports) ? (body as { imports: unknown[] }).imports : [];
-  if (parts.length === 0) return null;
+  const ran = parts.filter((p) => !(p && typeof p === "object" && "skipped" in p));
+  if (ran.length === 0) return null;
   const msgs: string[] = [];
-  for (const p of parts) {
-    const o = p as { error?: string; scanned?: number; checked?: number; errors?: ({ message?: string } | string)[] };
-    if (o?.error) { msgs.push(o.error); continue; }
-    const errs = (o?.errors ?? []).map((e) => (typeof e === "string" ? e : e.message ?? ""));
-    if (o?.scanned === 0 && errs.some((m) => m.startsWith("search failed") || m.startsWith("catalogue page failed"))) { msgs.push(errs[0]); continue; }
-    if (typeof o?.checked === "number" && o.checked > 0 && errs.length >= o.checked && !errs.some((m) => m.startsWith("time budget"))) { msgs.push(errs[0]); continue; }
-    return null; // at least one part worked
+  for (const p of ran) {
+    const f = partFailure(p);
+    if (!f) return null; // at least one part worked
+    msgs.push(f);
   }
   return msgs.slice(0, 3).join("; ") || null;
 }
@@ -60,7 +63,10 @@ export async function runJob(job: JobName, opts: { discoverBudgetMs?: number; sy
   let result: unknown;
   if (job === "discover") {
     const deadline = Date.now() + (opts.discoverBudgetMs ?? 20 * 60_000);
-    const imports = await Promise.all([...adapters.values()].map((a) => isolate(a.code, importFromSupplier(db, a, { deadline, resume: true }))));
+    const suspended = new Set((await db.supplierReliability.findMany({ where: { suspendedAt: { not: null } }, select: { supplier: { select: { code: true } } } })).map((r) => r.supplier.code));
+    const imports = await Promise.all([...adapters.values()].map((a) => suspended.has(a.code)
+      ? Promise.resolve({ supplier: a.code, skipped: "supplier suspended" })
+      : runForSupplier(db, "discover", a.code, () => importFromSupplier(db, a, { deadline, resume: true }))));
     // Trending follows paid orders, so it refreshes with discovery. It has no scheduler of its own.
     const trending = await isolate("trending", refreshTrendScores(db));
     result = { imports, trending };
@@ -73,13 +79,15 @@ export async function runJob(job: JobName, opts: { discoverBudgetMs?: number; sy
       return r;
     }))];
   } else if (job === "sync") {
-    result = await Promise.all([...adapters.values()].map((a) => isolate(a.code, syncSupplierInventory(db, a, undefined, { deadline: Date.now() + (opts.syncBudgetMs ?? 8 * 60_000) }))));
+    const deadline = Date.now() + (opts.syncBudgetMs ?? 8 * 60_000);
+    result = await Promise.all([...adapters.values()].map((a) => runForSupplier(db, "sync", a.code, () => syncSupplierInventory(db, a, undefined, { deadline }))));
   } else if (job === "reprice") {
-    result = await isolate("reprice", repriceCatalog(db));
+    result = await isolate("reprice", getAutomationSettings(db).then((st) => repriceCatalog(db, { maxChangePct: st.maxPriceChangePct })));
   } else if (job === "fulfil") {
     const paid = await db.order.findMany({ where: { status: { in: ["PAID", "ON_HOLD"] } }, select: { id: true }, take: 50, orderBy: { createdAt: "asc" } });
     const out = [];
     for (const o of paid) out.push({ orderId: o.id, results: await isolate(o.id, submitOrderToSuppliers(db, o.id, adapters, controls)) });
+    await scanOrderFailures(db).catch(() => {});
     result = out;
   } else if (job === "retry") {
     // Failed Stripe webhooks and failed supplier submissions, each only once its backoff time has passed.
@@ -113,7 +121,9 @@ async function runEmailJob() {
 export async function runWatchdog() {
   const recovered = await recoverStaleLeases(db);
   const stuck = await detectStuckOrders(db);
+  const orderFailures = await scanOrderFailures(db);
+  const reliability = await scoreSuppliers(db);
   const pruned = { ...(await pruneAutomationData(db)), rateWindows: await pruneRateWindows(db) };
-  const result = { recoveredLeases: recovered, stuck: { paidNoSupplierOrder: stuck.paidNoSupplierOrder.length, pendingSupplierOrders: stuck.pendingSupplierOrders.length, unshipped: stuck.unshipped.length, flagged: stuck.flagged.length }, pruned };
+  const result = { recoveredLeases: recovered, orderFailures, reliability, stuck: { paidNoSupplierOrder: stuck.paidNoSupplierOrder.length, pendingSupplierOrders: stuck.pendingSupplierOrders.length, unshipped: stuck.unshipped.length, flagged: stuck.flagged.length }, pruned };
   return { job: "watchdog" as const, result };
 }

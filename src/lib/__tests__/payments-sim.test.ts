@@ -93,6 +93,9 @@ describe("simulated paid order, end to end", () => {
     const supplier = new MockSupplier(mockCatalog(20));
     await importFromSupplier(db, supplier, { pagesPerKeyword: 1, pageSize: 20 });
     await db.controlSettings.upsert({ where: { id: "singleton" }, update: controls, create: { id: "singleton", ...controls } });
+    // The owner also raised the automation limits (src/lib/automation/limits.ts) to fit this order.
+    const limits = { maxSpendPerOrderCents: 1_000_000, maxSupplierSpendPerDayCents: 10_000_000, maxOrdersPerHour: 1000 };
+    await db.automationSettings.upsert({ where: { id: "singleton" }, update: limits, create: { id: "singleton", ...limits } });
     const adapters = new Map<string, SupplierAdapter>([["mock", supplier]]);
     say("1. sandbox catalogue imported, owner controls set (supplier orders enabled, caps set)");
 

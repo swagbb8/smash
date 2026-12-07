@@ -22,6 +22,7 @@ enum OrderStatus {
   SHIPPED
   DELIVERED
   ON_HOLD
+  AWAITING_APPROVAL // held by an automation limit until the owner approves it
   CANCELLED
   REFUNDED
   PARTIALLY_REFUNDED
@@ -64,14 +65,26 @@ model Supplier {
 }
 
 model SupplierReliability {
-  id           String   @id @default(cuid())
-  supplierId   String   @unique
-  supplier     Supplier @relation(fields: [supplierId], references: [id])
-  score        Float    @default(0.5) // 0..1
-  ordersCount  Int      @default(0)
-  onTimeCount  Int      @default(0)
-  failureCount Int      @default(0)
-  updatedAt    DateTime @updatedAt
+  id             String   @id @default(cuid())
+  supplierId     String   @unique
+  supplier       Supplier @relation(fields: [supplierId], references: [id])
+  score          Float    @default(0.5) // 0..1
+  ordersCount    Int      @default(0)
+  onTimeCount    Int      @default(0)
+  failureCount   Int      @default(0)
+  updatedAt      DateTime @updatedAt
+  // Reliability score inputs over the scoring window (see src/lib/automation/reliability.ts)
+  scorePct            Int?      // 0..100, null until enough data
+  apiCalls            Int       @default(0)
+  apiErrors           Int       @default(0)
+  lateShipments       Int       @default(0)
+  outOfStockAfterSale Int       @default(0)
+  computedAt          DateTime?
+  // Automatic suspension. Never lifted automatically; only the owner can lift it (override).
+  suspendedAt         DateTime?
+  suspendedReason     String?
+  overrideAt          DateTime? // owner kept the supplier active despite a low score
+  overrideNote        String?
 }
 
 model Category {
@@ -895,7 +908,10 @@ model JobRun {
 // Owner-visible alert, e.g. a job failing repeatedly or a stuck order. dedupeKey keeps one open alert per problem.
 model AutomationAlert {
   id             String    @id @default(cuid())
-  kind           String    // job.failing | job.dead | order.stuck | supplier-order.stuck | lease.recovered
+  kind           String    // job.failing | job.dead | order.stuck | supplier-order.stuck | lease.recovered | ...
+  severity       String    @default("warning") // info | warning | needs_attention
+  notifyOwner    Boolean   @default(false)     // handed to owner-notify.ts (email outbox) when opened
+  emailedAt      DateTime?                     // set by the notifications outbox once sent
   dedupeKey      String
   subject        String
   message        String
@@ -907,6 +923,7 @@ model AutomationAlert {
   acknowledgedAt DateTime?
   @@index([resolvedAt, createdAt])
   @@index([dedupeKey])
+  @@index([severity, resolvedAt])
 }
 
 // Where discovery stopped for one supplier and keyword, so the next run continues there.
@@ -927,7 +944,71 @@ model RateWindow {
   supplier    String
   windowStart DateTime
   used        Int       @default(0)
+  errors      Int       @default(0)  // failed supplier calls in this window (reliability score input)
   @@id([supplier, windowStart])
+}
+
+// Failure streak per (job, supplier), so one broken supplier is backed off and dead-lettered on its own
+// while discovery and sync carry on for the others. The job itself is only dead-lettered when everything fails.
+model SupplierJobState {
+  job                 String
+  supplier            String
+  consecutiveFailures Int       @default(0)
+  nextAttemptAt       DateTime?
+  deadLetteredAt      DateTime?
+  lastError           String?
+  lastSuccessAt       DateTime?
+  updatedAt           DateTime  @updatedAt
+  @@id([job, supplier])
+}
+
+// Owner-editable automation limits (singleton). Every change is written to the audit log.
+model AutomationSettings {
+  id                          String   @id @default("singleton")
+  maxSupplierSpendPerDayCents Int      @default(10000) // $100
+  maxSpendPerOrderCents       Int      @default(5000)  // $50
+  maxOrdersPerHour            Int      @default(5)
+  maxPriceChangePct           Float    @default(15)
+  maxNewProductsPerDay        Int      @default(500)
+  jobEnabled                  Json     @default("{}") // { "<job>": false } = switched off; mirrored to JobState.paused
+  supplierSuspendBelowScore   Int      @default(60)   // 0..100
+  supplierMinSample           Int      @default(5)    // orders needed before a supplier can be suspended
+  lateShipmentDays            Int      @default(5)
+  updatedAt                   DateTime @updatedAt
+}
+
+// An order held by an automation limit (status AWAITING_APPROVAL) and the owner's approval.
+model OrderApproval {
+  orderId    String    @id
+  limit      String    // spend-per-order | spend-per-day | orders-per-hour
+  detail     String
+  heldAt     DateTime  @default(now())
+  approvedAt DateTime?
+  approvedBy String?
+}
+
+// A product hidden from sale by automation (e.g. cannot be sold at or above the minimum profit). Owner can re-enable.
+model ProductHold {
+  productId String   @id
+  kind      String   @default("unprofitable")
+  reason    String
+  detail    Json?
+  hiddenAt  DateTime @default(now())
+}
+
+// Import progress per supplier for the ETA: products read and time spent in the current pass.
+model ImportProgress {
+  supplier            String    @id
+  passStartedAt       DateTime?
+  passScanned         Int       @default(0)
+  passActiveMs        Int       @default(0)
+  lastRunAt           DateTime?
+  lastRunScanned      Int       @default(0)
+  lastRunMs           Int       @default(0)
+  totalReported       Int?      // only when the supplier API reports a catalogue size
+  lastPassRatePerMin  Float?
+  lastPassCompletedAt DateTime?
+  updatedAt           DateTime  @updatedAt
 }
 
 // ---- Notifications: transactional outbox, suppression list, provider settings, auth tokens ----

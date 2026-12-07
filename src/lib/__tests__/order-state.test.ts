@@ -19,7 +19,7 @@ async function orderIn(status: OrderStatus, number = `SM-ST-${Math.random().toSt
 
 describe("order state machine (pure)", () => {
   it("has an entry for every OrderStatus", () => {
-    const enumValues = ["PENDING_PAYMENT", "PAID", "SUBMITTED_TO_SUPPLIER", "PARTIALLY_SHIPPED", "SHIPPED", "DELIVERED", "ON_HOLD", "CANCELLED", "REFUNDED", "PARTIALLY_REFUNDED", "FAILED", "EXPIRED"].sort();
+    const enumValues = ["PENDING_PAYMENT", "PAID", "SUBMITTED_TO_SUPPLIER", "PARTIALLY_SHIPPED", "SHIPPED", "DELIVERED", "ON_HOLD", "CANCELLED", "REFUNDED", "PARTIALLY_REFUNDED", "FAILED", "EXPIRED", "AWAITING_APPROVAL"].sort();
     expect([...ALL].sort()).toEqual(enumValues);
   });
 
@@ -58,7 +58,7 @@ describe("order state machine (pure)", () => {
 
   it("never allows a self transition, and CANCELLED is reachable only before anything has shipped", () => {
     for (const s of ALL) expect(canTransition(s, s)).toBe(false);
-    expect([...statesThatCanMoveTo("CANCELLED")].sort()).toEqual(["ON_HOLD", "PAID", "SUBMITTED_TO_SUPPLIER"]);
+    expect([...statesThatCanMoveTo("CANCELLED")].sort()).toEqual(["AWAITING_APPROVAL", "ON_HOLD", "PAID", "SUBMITTED_TO_SUPPLIER"]);
     expect([...statesThatCanMoveTo("EXPIRED")]).toEqual(["PENDING_PAYMENT"]);
   });
 

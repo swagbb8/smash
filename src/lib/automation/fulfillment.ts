@@ -6,6 +6,7 @@ import { SupplierError } from "../supplier/types";
 import { canSubmitSupplierOrder, type ControlState } from "../commerce/controls";
 import { canTransition, transitionOrder, type OrderDb } from "../payments/order-state";
 import { retryDelayMs } from "./backoff";
+import { checkOrderLimits, holdOrderForApproval, isApproved } from "./limits";
 
 /** One initial attempt plus three retries. The fourth failure flags the order for the owner. */
 export const MAX_SUPPLIER_ATTEMPTS = 4;
@@ -36,7 +37,8 @@ export async function routeVariant(db: PrismaClient, variantId: string, quantity
     include: { listing: { include: { supplier: { include: { reliability: true } } } } },
   });
   const candidates: RoutingChoice[] = svs
-    .filter((sv) => sv.listing.supplier.enabled)
+    // Suspended suppliers (reliability below the owner's threshold) get no new orders; others are used instead.
+    .filter((sv) => sv.listing.supplier.enabled && !sv.listing.supplier.reliability?.suspendedAt)
     .map((sv) => {
       const rel = sv.listing.supplier.reliability?.score ?? 0.5;
       const landed = sv.costCents + sv.listing.shippingCents;
@@ -137,6 +139,19 @@ export async function submitOrderToSuppliers(
   for (const s of superseded) {
     await db.supplierOrder.update({ where: { id: s.id }, data: { flaggedAt: now } });
     await recordOnce(db, orderId, "ATTENTION", `supplier order ${s.idempotencyKey} failed and routing has moved; review before resubmitting`);
+  }
+
+  // Owner automation limits (spend per order, spend per day, orders per hour). Only for automatic, first-time
+  // submissions: an order already partly with suppliers, an owner-approved order and an owner's manual
+  // submission are not held here. The hard gates below still apply to all of them.
+  const anyExisting = await db.supplierOrder.count({ where: { orderId } });
+  if (!opts.manual && order.status !== "SUBMITTED_TO_SUPPLIER" && anyExisting === 0 && !(await isApproved(db, orderId))) {
+    const est = [...groups.values()].reduce((n, g) => n + g.cost, 0);
+    const decision = await checkOrderLimits(db, est, now);
+    if (decision.hold) {
+      await holdOrderForApproval(db, orderId, decision, now);
+      return [{ supplierCode: "-", outcome: "SKIPPED", reason: `held for owner approval: ${decision.detail}` }];
+    }
   }
 
   const results: SubmitResult[] = [];

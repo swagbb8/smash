@@ -4,6 +4,8 @@ import { getControls } from "../runtime";
 import { JOB_NAMES, type JobName } from "./cycle";
 import { dueJobs, newOwnerId, recoverStaleLeases } from "./jobs";
 import { runManagedJob } from "./scheduler";
+import { startupRecovery, type StartupRecovery } from "./dashboard";
+import { beat } from "../ops/heartbeat";
 
 export interface WorkerHandle {
   /** Stops starting new jobs and waits for running ones (up to graceMs). Resolves with the jobs still running, if any. */
@@ -12,6 +14,8 @@ export interface WorkerHandle {
   poll(): Promise<string[]>;
   inflight(): string[];
   owner: string;
+  /** Resolves with what the startup recovery did (stale leases freed, interrupted imports resumed). */
+  ready: Promise<StartupRecovery | null>;
 }
 
 /**
@@ -28,12 +32,23 @@ export function startWorker(opts: { db?: PrismaClient; pollMs?: number; jobs?: J
   let stopping = false;
   let timer: NodeJS.Timeout | undefined;
   let polling = false;
+  let startup: StartupRecovery | null = null;
+  let lastBeat = 0;
+  const startedAt = new Date().toISOString();
+
+  // Liveness row (OpsHeartbeat "worker") for the dashboard and /admin/alerts, written from the loop itself.
+  async function heartbeatRow() {
+    if (Date.now() - lastBeat < 15_000) return;
+    lastBeat = Date.now();
+    await beat("worker", { owner, pid: process.pid, startedAt, running: [...running.keys()], startup }, db).catch(() => {});
+  }
 
   async function poll(): Promise<string[]> {
     if (stopping || polling) return [];
     polling = true;
     const started: string[] = [];
     try {
+      await heartbeatRow();
       await recoverStaleLeases(db).catch(() => {});
       const controls = await getControls(db);
       const due = (await dueJobs(db, jobs)) as JobName[];
@@ -55,13 +70,26 @@ export function startWorker(opts: { db?: PrismaClient; pollMs?: number; jobs?: J
     return started;
   }
 
+  let ready: Promise<StartupRecovery | null> = Promise.resolve(null);
   if (opts.autoPoll !== false) {
-    void poll();
-    timer = setInterval(() => void poll(), opts.pollMs ?? 5_000);
+    // On start: free leases left by a dead process and resume interrupted imports from their cursor, then poll.
+    ready = startupRecovery(db)
+      .then((r) => {
+        startup = r;
+        if (r.recoveredJobs.length || r.resumedImports.length) log(`startup: recovered ${r.recoveredJobs.length} job(s) [${r.recoveredJobs.join(", ")}], resumed ${r.resumedImports.map((i) => `${i.supplier} at ${i.at}`).join("; ") || "no imports"}`);
+        return r;
+      })
+      .catch((e) => { log(`startup recovery failed: ${(e as Error).message}`); return null; });
+    void ready.then(() => {
+      if (stopping) return;
+      void poll();
+      timer = setInterval(() => void poll(), opts.pollMs ?? 5_000);
+    });
   }
 
   return {
     owner,
+    ready,
     poll,
     inflight: () => [...running.keys()],
     async stop(graceMs = 60_000) {

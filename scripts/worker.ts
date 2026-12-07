@@ -6,10 +6,10 @@
 import { db } from "../src/lib/db";
 import { startWorker } from "../src/lib/automation/worker-loop";
 import { JOB_POLICIES } from "../src/lib/automation/jobs";
+import { JOB_NAMES, type JobName } from "../src/lib/automation/cycle-names";
 import { assertSafeEnv } from "../src/lib/ops/env";
 import { logger } from "../src/lib/ops/logger";
 import { captureError } from "../src/lib/ops/errors";
-import { beat } from "../src/lib/ops/heartbeat";
 import { applyStoredIntegrations } from "../src/lib/ops/stored-config";
 
 process.env.SERVICE_NAME ??= "worker";
@@ -20,11 +20,11 @@ type Worker = ReturnType<typeof startWorker>;
 let worker: Worker | null = null;
 let shuttingDown = false;
 
-// Heartbeat for /admin/alerts and the dashboard; optional external dead-man's switch (HEALTHCHECK_WORKER_URL).
+// The OpsHeartbeat "worker" row is written by the worker loop itself (src/lib/automation/worker-loop.ts).
+// This timer only pings the optional external dead-man's switch (HEALTHCHECK_WORKER_URL).
 const HEARTBEAT_MS = 30_000;
 async function heartbeat() {
   try {
-    await beat("worker", { pid: process.pid, running: worker?.inflight() ?? [] });
     const url = process.env.HEALTHCHECK_WORKER_URL;
     if (url && /^https:\/\//.test(url)) await fetch(url, { signal: AbortSignal.timeout(5000) }).catch(() => {});
   } catch (e) {
@@ -39,7 +39,9 @@ void applyStoredIntegrations()
   .catch((e) => logger.warn("stored integration config not applied", { reason: (e as Error).message }))
   .finally(() => {
     if (shuttingDown) return;
-    worker = startWorker({ pollMs: Number(process.env.WORKER_POLL_MS) || 5_000, log: (m) => logger.info(m) });
+    // WORKER_JOBS=fulfil,retry limits this process to some jobs (e.g. to split jobs across hosts). Default: all.
+    const only = (process.env.WORKER_JOBS ?? "").split(",").map((j) => j.trim()).filter((j): j is JobName => (JOB_NAMES as string[]).includes(j));
+    worker = startWorker({ pollMs: Number(process.env.WORKER_POLL_MS) || 5_000, jobs: only.length ? only : undefined, log: (m) => logger.info(m) });
     void heartbeat();
     logger.info("SMASH worker started", { owner: worker.owner, schedule: Object.entries(JOB_POLICIES).map(([k, v]) => `${k} every ${v.intervalMs / 60000} min`).join(", ") });
   });

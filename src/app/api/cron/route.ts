@@ -5,6 +5,7 @@ import { newOwnerId } from "@/lib/automation/jobs";
 import { cronAuthorised } from "@/lib/security/cron";
 import { captureError } from "@/lib/ops/errors";
 import { logger } from "@/lib/ops/logger";
+import { beat } from "@/lib/ops/heartbeat";
 
 export const maxDuration = 300;
 export const dynamic = "force-dynamic";
@@ -24,6 +25,7 @@ async function handle(req: Request) {
   }
   const mode = new URL(req.url).searchParams.get("mode") ?? "due";
   const owner = newOwnerId("cron");
+  await beat("cron", { mode }).catch(() => {}); // "last cron hit" on the dashboard
   try {
     if (mode === "due") {
       const out = await runDueJobs({ owner, trigger: "cron", budgetMs: 240_000 });

@@ -8,8 +8,8 @@ import { checkPassword, clearAdminCookie, requireAdmin, setAdminCookie } from "@
 import { getActiveAdapters, getControls, setControls } from "@/lib/runtime";
 import { importFromSupplier } from "@/lib/automation/import";
 import { getPricingPolicy, savePricingPolicy, validatePolicy, type PricingPolicy } from "@/lib/commerce/policy";
-import { syncSupplierInventory } from "@/lib/automation/sync";
-import { submitOrderToSuppliers, syncTracking } from "@/lib/automation/fulfillment";
+import { runSupplierOperation } from "@/lib/automation/manual";
+import { submitOrderToSuppliers } from "@/lib/automation/fulfillment";
 import { getStripe, stripeMode } from "@/lib/payments/stripe";
 import { issueRefund, RefundError } from "@/lib/payments/refunds";
 import { mockCatalog } from "@/lib/supplier/mock/catalog";
@@ -98,25 +98,19 @@ export async function toggleProductAction(formData: FormData) {
   revalidatePath("/admin/products");
 }
 
-/** Owner-run automation. Each supplier is isolated; errors are reported, not thrown. */
+/**
+ * Owner-run supplier operation. Goes through the shared supplier rate budget, the discovery cursor and a lease
+ * (see runSupplierOperation), so manual clicks cannot exceed a supplier's limits or duplicate a running import.
+ */
 export async function runSupplierAction(formData: FormData) {
   await requireAdmin();
   const code = String(formData.get("code"));
+  const opRaw = String(formData.get("op"));
+  const op = opRaw === "import" || opRaw === "sync" || opRaw === "tracking" ? opRaw : null;
+  if (!op) redirect(`/admin/suppliers?msg=${encodeURIComponent("unknown operation")}`);
   const adapters = await getActiveAdapters();
-  const adapter = adapters.get(code);
-  if (!adapter) redirect(`/admin/suppliers?msg=${encodeURIComponent(`${code}: not configured or disabled`)}`);
-  const op = String(formData.get("op"));
-  let msg = "";
-  if (op === "import") {
-    const r = await importFromSupplier(db, adapter, { keywords: ["", "clothing", "electronics", "pet", "home", "tools", "beauty", "kitchen", "car"], pagesPerKeyword: 2, pageSize: 50 });
-    msg = `import ${code}: scanned ${r.scanned}, published ${r.published}, excluded ${r.excluded}, merged ${r.merged}, errors ${r.errors.length}`;
-  } else if (op === "sync") {
-    const r = await syncSupplierInventory(db, adapter);
-    msg = `sync ${code}: checked ${r.checked}, unpublished ${r.unpublished}, errors ${r.errors.length}`;
-  } else if (op === "tracking") {
-    const r = await syncTracking(db, adapters);
-    msg = `tracking: checked ${r.checked}, updated ${r.updated}, errors ${r.errors.length}`;
-  }
+  const msg = await runSupplierOperation(db, adapters, code, op);
+  await db.auditLog.create({ data: { actor: "owner", action: `supplier.${op}`, detail: { code, msg } } });
   revalidatePath("/admin");
   redirect(`/admin/suppliers?msg=${encodeURIComponent(msg)}`);
 }

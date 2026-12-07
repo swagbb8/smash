@@ -53,6 +53,12 @@ export async function clearAdminCookie() {
   jar.delete({ name: COOKIE, path: "/admin" });
 }
 
+/** Like requireAdmin, but answers true/false instead of redirecting (for JSON route handlers under /admin). */
+export async function hasAdminSession(): Promise<boolean> {
+  const token = (await cookies()).get(COOKIE)?.value;
+  return !!token && (await isValidAdminToken(token));
+}
+
 export async function requireAdmin() {
   const token = (await cookies()).get(COOKIE)?.value;
   if (!token || !(await isValidAdminToken(token))) redirect("/admin/login");

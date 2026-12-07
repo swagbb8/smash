@@ -26,6 +26,11 @@ export class MockSupplier implements SupplierAdapter {
       .slice((q.page - 1) * q.pageSize, q.page * q.pageSize);
   }
 
+  /** The sandbox knows its own size exactly. */
+  async reportedTotal(): Promise<number | null> {
+    return this.catalog.length;
+  }
+
   async getProduct(externalId: string): Promise<SupplierProductDetail | null> {
     return this.catalog.find((p) => p.externalId === externalId) ?? null;
   }

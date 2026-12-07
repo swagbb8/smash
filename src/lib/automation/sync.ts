@@ -1,10 +1,11 @@
-import type { PrismaClient } from "@prisma/client";
+import type { Prisma, PrismaClient } from "@prisma/client";
 import { raiseOwnerAlert } from "../email/owner-alerts";
 import type { SupplierAdapter } from "../supplier/types";
 import { evaluateEligibility } from "../commerce/catalog-rules";
 import { estimateNetProfitCents } from "../commerce/pricing";
 import { refreshProductCompliance } from "../compliance/evaluate";
 import { getPricingPolicy, type PricingPolicy } from "../commerce/policy";
+import { RateBudgetError } from "./rate";
 
 export interface SyncReport {
   supplier: string;
@@ -49,19 +50,14 @@ export async function syncSupplierInventory(
       take: batchSize,
     });
     if (listings.length === 0) break;
-    await syncBatch(db, adapter, policy, listings, report, touch);
+    if ((await syncBatch(db, adapter, policy, listings, report, touch)) === false) break;
   }
   return report;
 }
 
-type SyncListing = Awaited<ReturnType<typeof loadTypeHelper>>[number];
-// Type-only helper so the batch function can name the listing shape without repeating the include.
-declare function loadTypeHelper(db: PrismaClient): Promise<(Awaited<ReturnType<PrismaClient["supplierListing"]["findMany"]>>[number] & {
-  variants: (import("@prisma/client").SupplierVariant & { variant: import("@prisma/client").Variant })[];
-  product: import("@prisma/client").Product;
-})[]>;
+type SyncListing = Prisma.SupplierListingGetPayload<{ include: { variants: { include: { variant: true } }; product: true } }>;
 
-async function syncBatch(db: PrismaClient, adapter: SupplierAdapter, policy: PricingPolicy, listings: SyncListing[], report: SyncReport, touch: () => Date) {
+async function syncBatch(db: PrismaClient, adapter: SupplierAdapter, policy: PricingPolicy, listings: SyncListing[], report: SyncReport, touch: () => Date): Promise<boolean> {
   for (const l of listings) {
     report.checked++;
     try {
@@ -131,11 +127,18 @@ async function syncBatch(db: PrismaClient, adapter: SupplierAdapter, policy: Pri
         report.repriced++;
       }
     } catch (e) {
+      if (e instanceof RateBudgetError) {
+        // Budget spent: leave this and the remaining listings at the front of the queue for the next run.
+        report.checked--;
+        report.errors.push(`time budget reached (${e.message}); the next run continues the refresh`);
+        return false;
+      }
       report.errors.push(`${l.externalId}: ${(e as Error).message}`);
       // Move it to the back of the queue so one failing listing cannot stall the rotation; it is retried next pass.
       await db.supplierListing.update({ where: { id: l.id }, data: { lastCheckedAt: touch() } }).catch(() => {});
     }
   }
+  return true;
 }
 
 async function unpublishListing(db: PrismaClient, listingId: string, productId: string, reason: string) {

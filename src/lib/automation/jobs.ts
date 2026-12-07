@@ -38,7 +38,15 @@ export const JOB_POLICIES: Record<string, JobPolicy> = {
   recalls: { ...base, intervalMs: 6 * 60 * 60_000, leaseMs: 15 * 60_000, backoffBaseMs: 5 * 60_000, backoffCapMs: 2 * 3_600_000 },
 };
 export const DEFAULT_POLICY_FALLBACK: JobPolicy = { ...base, intervalMs: 10 * 60_000, leaseMs: 10 * 60_000 };
-export const policyFor = (job: string): JobPolicy => JOB_POLICIES[job] ?? DEFAULT_POLICY_FALLBACK;
+/**
+ * AUTOMATION_LEASE_MS shortens every lease (minimum 3 s): a dead process is then recovered sooner, at the cost of
+ * more heartbeat writes. Used by the process crash test; the defaults suit production.
+ */
+export function policyFor(job: string): JobPolicy {
+  const p = JOB_POLICIES[job] ?? DEFAULT_POLICY_FALLBACK;
+  const lease = Number(process.env.AUTOMATION_LEASE_MS);
+  return Number.isFinite(lease) && lease > 0 ? { ...p, leaseMs: Math.max(3_000, Math.min(p.leaseMs, lease)) } : p;
+}
 
 /** Different jobs allowed to run at the same moment, across all processes. */
 export const MAX_CONCURRENT_JOBS = Number(process.env.AUTOMATION_MAX_CONCURRENCY) > 0 ? Number(process.env.AUTOMATION_MAX_CONCURRENCY) : 3;
@@ -118,11 +126,14 @@ export async function acquireLease(
     if (!opts.force && st.deadLetteredAt) return { ok: false as const, reason: "dead-lettered" as const };
     const active = await tx.jobState.count({ where: { leaseExpiresAt: { gt: now }, job: { not: job } } });
     if (active >= (opts.maxConcurrent ?? MAX_CONCURRENT_JOBS)) return { ok: false as const, reason: "concurrency-limit" as const };
-    const attempt = st.consecutiveFailures + 1;
+    // A forced run of a dead-lettered job starts a fresh streak: if it fails again it is retried with backoff
+    // from attempt 1 instead of being dead-lettered straight back.
+    const resetStreak = !!(opts.force && st.deadLetteredAt);
+    const attempt = resetStreak ? 1 : st.consecutiveFailures + 1;
     const run = await tx.jobRun.create({ data: { job, status: "RUNNING", attempt, trigger: opts.trigger ?? "worker", owner, startedAt: now, heartbeatAt: now } });
     await tx.jobState.update({
       where: { job },
-      data: { leaseOwner: owner, leaseExpiresAt: new Date(now.getTime() + p.leaseMs), heartbeatAt: now, currentRunId: run.id, lastRunAt: now, ...(opts.force ? { deadLetteredAt: null } : {}) },
+      data: { leaseOwner: owner, leaseExpiresAt: new Date(now.getTime() + p.leaseMs), heartbeatAt: now, currentRunId: run.id, lastRunAt: now, ...(resetStreak ? { deadLetteredAt: null, consecutiveFailures: 0, lastStatus: null } : {}) },
     });
     return { ok: true as const, runId: run.id, attempt, recovered };
   });
