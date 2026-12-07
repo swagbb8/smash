@@ -112,3 +112,9 @@ verify-all: 704 tests, build, 13 browser suites ALL PASSED. Neon project `smash`
 Launch guide + readiness audit: Claude doc https://claude.ai/artifact/QRcwtb6NRafvu9SDrBz2VM
 Next (needs owner OK): test-mode preview deploy to owner's Netlify (Neon pooled URL, STORE_MODE sandbox). Then owner connects accounts in /admin/setup.
 Unverified live: all supplier APIs, Stripe, email providers, Netlify deploy/cron, Docker/systemd.
+
+## Checkpoint (2026-12-07 12:00) — private preview live
+Netlify site smash-preview-m109 (team mockingstreak109, Free; site id 45113d50-4b22-42ec-ace7-83e904cc225c), https://smash-preview-m109.netlify.app. Password gate via src/proxy.ts (PREVIEW_PASSWORD); secrets set as Netlify secret env vars from .env.neon/.env.preview-secrets (never printed to chat except the two owner passwords). STORE_MODE=sandbox, CRON_INTERVAL_MIN=60. Neon seeded with 261 sandbox products (SEED_VIA_NEON_WS=1 scripts/seed.ts 300).
+Deploy: move .env* aside, source secrets, `netlify deploy --build --prod` (CLI linked). Remote checks: BASE=<url> node --import ./e2e/_remote-auth.mjs e2e/<suite>.mjs.
+Remote results: customer 15/15, suppliers 17/17, automation 26/26, pwa pass, journey 14-15/15, pages 51/60; all remaining failures were sporadic Netlify 403s to headless Chrome (not reproducible with curl).
+Unused empty site smash-preview-7k2q on team ashtonauto07 (created via MCP) can be deleted by the owner.
