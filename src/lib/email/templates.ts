@@ -324,6 +324,28 @@ const adminRecall = alertTemplate("Admin alert: recall", { title: "Recall matche
 const adminLowMargin = alertTemplate("Admin alert: low margin", { title: "Order sold below the margin floor", summary: "An order's estimated profit is below the configured minimum.", details: [["Order", "SM-20261207-A1B2C3"], ["Estimated profit", "$0.42"], ["Minimum", "$2.00"]], url: `${siteUrl()}/admin/orders` });
 const adminStuckOrder = alertTemplate("Admin alert: stuck order", { title: "Order stuck before shipping", summary: "A paid order has not progressed for more than the allowed time.", details: [["Order", "SM-20261207-A1B2C3"], ["Status", "PAID"], ["Paid", "30 hours ago"]], url: `${siteUrl()}/admin/orders` });
 
+const ownerAlert = alertTemplate("Owner alert: needs attention", { title: "Job dead-lettered: fulfil", summary: "Job \"fulfil\" failed 6 times in a row and was stopped. Automatic runs are off until you retry it.", details: [["What", "job.dead"], ["Times seen", "1"], ["Last seen (UTC)", "2026-12-07 03:10"]], url: `${siteUrl()}/admin/automation` });
+// Same payload shape as the other alerts, but the subject says what the owner must do.
+const ownerAlertTpl = def<AlertData>({ ...(ownerAlert as unknown as TemplateDef<AlertData>), label: "Owner alert: needs attention", content: (d) => ({
+  subject: `[${brand.name}] Needs your attention: ${d.title}`.slice(0, 150), preheader: d.summary.slice(0, 120), heading: d.title,
+  blocks: [{ t: "p", text: d.summary }, ...(d.details.length ? [{ t: "kv" as const, rows: d.details }] : []), ...(d.url ? [{ t: "button" as const, label: "Open the automation page", url: d.url }] : []),
+    { t: "note", text: "You get one email like this per problem every 6 hours at most, and only for things that need a decision. Minor issues arrive in the daily digest." }],
+}) });
+
+interface DigestData { day: string; count: number; items: { title: string; message: string; seen: string }[]; url: string | null }
+const ownerDigest = def<DigestData>({
+  label: "Owner daily digest", category: "ADMIN", reason: "Daily summary of minor issues for the store owner. Change the address under Admin > Email.",
+  load: async (_db, p) => ({ day: str(p.day, "day"), count: Number(p.count) || 0, items: Array.isArray(p.items) ? (p.items as DigestData["items"]) : [], url: typeof p.url === "string" ? p.url : null }),
+  sample: () => ({ day: "2026-12-07", count: 2, items: [{ title: "fulfil", message: "Job \"fulfil\" has failed 3 times in a row.", seen: "3" }, { title: "Order SM-1", message: "Supplier order has not shipped after 7 days.", seen: "1" }], url: `${siteUrl()}/admin/automation` }),
+  content: (d) => ({
+    subject: `[${brand.name}] Daily digest: ${d.count} minor issue${d.count === 1 ? "" : "s"}`, preheader: "Nothing urgent. Here is what to look at when you have a minute.",
+    heading: `${d.count} minor issue${d.count === 1 ? "" : "s"} to review`,
+    blocks: [{ t: "p", text: `None of these need action right now, but they have been showing up (${d.day}).` },
+      { t: "list", rows: d.items.map((i) => ({ left: i.title, sub: i.message, right: `x${i.seen}` })) },
+      ...(d.url ? [{ t: "button" as const, label: "Open the automation page", url: d.url }] : [])],
+  }),
+});
+
 export const TEMPLATES = {
   order_confirmation: orderConfirmation,
   payment_received: paymentReceived,
@@ -341,6 +363,8 @@ export const TEMPLATES = {
   admin_recall: adminRecall,
   admin_low_margin: adminLowMargin,
   admin_stuck_order: adminStuckOrder,
+  owner_alert: ownerAlertTpl,
+  owner_digest: ownerDigest,
 } as const satisfies Record<string, TemplateDef<unknown>>;
 
 export type TemplateName = keyof typeof TEMPLATES;

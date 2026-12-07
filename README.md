@@ -36,7 +36,8 @@ npm run build
 | `NEXT_PUBLIC_SITE_URL` | Public URL used for Checkout return links. |
 | `CJ_API_KEY` | CJdropshipping API key. Empty = CJ adapter inactive (the mock supplier is used instead). |
 | `CJ_REQUESTS_PER_SECOND` | Match your CJ sales level (1–6). Default 1. |
-| `CRON_SECRET` | Bearer token for `POST /api/cron`. Required to run automation remotely. |
+| `CRON_SECRET` | Bearer token for `/api/cron`, **32+ characters** (`openssl rand -hex 32`). Required to run automation from a remote scheduler. |
+| `AUTOMATION_MAX_CONCURRENCY`, `RATE_<CODE>_PER_MIN`, `WORKER_POLL_MS`, `WORKER_SHUTDOWN_GRACE_MS` | Optional automation tuning (defaults 3, see Automation, 5000, 60000). |
 | `SECRETS_KEY` | 32-byte base64 key that encrypts supplier credentials at rest. Generate once, keep in the host's secret store, and back it up separately. Without it, credentials cannot be saved. |
 | `STORE_MODE` | Set to `production` on the live host. Hides sandbox (MOCK) products from search, product pages, wishlists, cart and checkout. |
 | `ADMIN_PASSWORD` | Owner dashboard password. The default `change-me-locally` is refused in production. |
@@ -101,7 +102,7 @@ prisma/schema.prisma         PostgreSQL schema (products, variants, listings, or
 - Import, sync and fulfilment run in **batches per supplier**; nothing loads the whole catalogue.
 - Storefront queries are **paged** (max 48 per page) with indexed ordering (`trendScore`, `createdAt`, `discountPercent`).
 - **Next step before 1M rows:** replace the `contains` title search with a Postgres `tsvector` column and GIN index, and add a trigram index for typo tolerance. The current search is correct but will be slow at that size.
-- Run `POST /api/cron?mode=discover|sync|fulfil|tracking` on a schedule, rather than one long job.
+- Discovery resumes from a stored cursor and sync rotates oldest-first in batches, so no run needs to cover the whole catalogue.
 
 ## Deployment (not done)
 
@@ -111,7 +112,7 @@ Do not deploy until you have reviewed the test-mode flow end to end.
 2. Set all production environment variables in the host's settings (not in files). Use a strong `ADMIN_PASSWORD` and a random `CRON_SECRET`.
 3. Create a Stripe webhook endpoint at `https://<your-site>/api/stripe/webhook` for `checkout.session.completed` and `checkout.session.expired`, and set `STRIPE_WEBHOOK_SECRET`.
 4. Run `npx prisma migrate deploy` against the production database.
-5. Schedule `POST https://<your-site>/api/cron` with `Authorization: Bearer $CRON_SECRET` every 15–60 minutes.
+5. Drive automation: run the worker on an always-on host, or schedule `POST https://<your-site>/api/cron?mode=due` with `Authorization: Bearer $CRON_SECRET` every 1-5 minutes (see Automation).
 6. Keep live checkout and supplier orders **off** in the dashboard until you have authorised each one.
 
 The app is a standard Next.js app and can be hosted on Netlify, which you use for other projects. Set the environment variables in Netlify's site settings. Your local database isn't reachable from Netlify, so `DATABASE_URL` must point at a hosted PostgreSQL instance. I haven't tested a Netlify deployment yet.
@@ -129,18 +130,44 @@ The app is a standard Next.js app and can be hosted on Netlify, which you use fo
 - Tax: no tax calculation. Add Stripe Tax or your own rules before launch.
 
 
-## Background worker
+## Automation (24/7, no browser or Claude needed)
 
-`scripts/worker.ts` is a long-running process that keeps the business operating without the owner's browser:
+Jobs: `fulfil` (2 min), `retry` (2 min), `sync` (15 min), `tracking` (30 min), `reprice` (1 h), `discover` (6 h), `watchdog` (5 min).
 
-| Job | Interval | What it does |
-| --- | --- | --- |
-| fulfil | 2 min | Submits paid orders to suppliers (idempotent, spend-gated) |
-| sync | 15 min | Refreshes stock, cost and availability for enabled suppliers |
-| tracking | 30 min | Pulls shipment updates |
-| discover | 6 h | Imports and merges eligible products, reading every page (20-minute budget per run; the next run resumes) |
+How it stays reliable (all state is in PostgreSQL, so a restart loses nothing):
 
-Run it with `npx tsx scripts/worker.ts`, or call `POST /api/cron?mode=<job>` with the bearer token from a scheduler. Each job checks `emergencyShutdown` first and writes one audit-log entry per run. The worker stops cleanly on SIGTERM.
+- **Leases.** Each job has one lease row. It is taken atomically (Postgres advisory lock), so two processes can never run the same job, and at most `AUTOMATION_MAX_CONCURRENCY` (default 3) different jobs run at once. A running job renews its lease every third of the lease time. If the process dies, the lease expires, the run is marked `ABANDONED`, counted as a failure, an alert is raised, and the next caller runs the job again. Jobs are idempotent (upserts, idempotency keys), so re-running is safe.
+- **Retries.** A failed job is retried with exponential backoff and jitter (30 s base, doubling, capped; discover uses 2 min base). After 3 consecutive failures an alert is opened; after 6 the job is **dead-lettered**: automatic runs stop until you press "Retry dead job" in the admin. A partial failure (one supplier down) is reported in the run result but does not count as a job failure; a total failure does.
+- **Discovery cursor.** `discover` stores the next page per supplier and keyword after every page and resumes there. A finished pass is not repeated for 7 days. `sync` refreshes the oldest-checked listings first, in batches of 200 within a time budget, so any catalogue size is covered in rotation without loading it all.
+- **Rate budget.** Supplier read calls (search, product, freight, tracking) draw from a per-supplier budget shared by every process. Defaults: CJ = `CJ_REQUESTS_PER_SECOND` x 60 per minute, others 600 per minute; override with `RATE_<CODE>_PER_MIN`. Order creation is never delayed.
+- **Stuck-order detector** (`watchdog`): paid orders with no supplier order after 30 min, supplier orders left `PENDING` over 15 min, orders unshipped after 5 days, and submissions that failed all retries each raise one alert. It only reads and alerts; it never submits an order. The watchdog also recovers dead leases and prunes old history.
+- **Kill switch.** The Automation page's "Stop everything now" sets the emergency shutdown flag: every job (and checkout, and supplier orders) stops; only the read-only watchdog keeps running.
+
+Admin page: `/admin/automation` shows job status, last/next run, failure counts and errors, open alerts, recent runs, and lets you run a job now, pause/resume it, retry a dead-lettered job, or hit the kill switch.
+
+### Run it always-on
+
+Pick one (or more: extra copies are safe).
+
+```bash
+npm run worker                      # foreground; Ctrl-C or SIGTERM finishes running jobs, then exits
+```
+
+- **systemd:** `deploy/smash-worker.service` (instructions in the file). Restarts on crash.
+- **Docker:** `Dockerfile` (`CMD ["npm","run","worker"]`): `docker build -t smash-worker . && docker run -d --restart=always --env-file worker.env smash-worker`
+- Needs `DATABASE_URL` and `SECRETS_KEY` in its environment. Migrations are applied separately with `npx prisma migrate deploy`.
+
+### Run it on a serverless host (Netlify, Vercel, GitHub Actions)
+
+`POST` or `GET /api/cron` with `Authorization: Bearer $CRON_SECRET`. `CRON_SECRET` must be **at least 32 characters**; a shorter secret is refused even if it matches.
+
+| `mode` | Effect |
+| --- | --- |
+| `due` (default) | Runs every job that is due, within a ~4 minute budget. Call every 1-5 minutes. |
+| `<job>` | Runs that job now unless it is paused, dead-lettered or already running |
+| `all` | Runs each job once, same skips |
+
+Duplicate or overlapping triggers are harmless (the lease skips them). Examples: `deploy/cron/github-actions.yml`, `deploy/cron/netlify-scheduled-function.ts.example`, `deploy/cron/vercel.json` (Vercel Cron sends `GET` with the bearer token automatically when `CRON_SECRET` is set). Generate a secret with `openssl rand -hex 32`. Serverless functions have time limits, so large first-time catalogue imports are slow there; an always-on worker is better for that.
 
 ## Browser tests
 

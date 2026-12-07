@@ -1,5 +1,6 @@
 import type { OrderStatus, PrismaClient } from "@prisma/client";
 import { queueDelivered, queueShipped } from "../email/events";
+import { raiseOwnerAlert } from "../email/owner-alerts";
 import type { SupplierAdapter } from "../supplier/types";
 import { SupplierError } from "../supplier/types";
 import { canSubmitSupplierOrder, type ControlState } from "../commerce/controls";
@@ -161,6 +162,11 @@ export async function submitOrderToSuppliers(
     if (!gate.allowed) {
       results.push({ supplierCode: g.code, outcome: "SKIPPED", reason: gate.reason });
       await recordOnce(db, orderId, "SUPPLIER_HELD", `${g.code}: ${gate.reason}`);
+      // A spending limit holding orders back needs the owner's approval to move; other holds (not authorised yet) are routine.
+      if (gate.reason.startsWith("exceeds")) {
+        const day = now.toISOString().slice(0, 10);
+        await raiseOwnerAlert(db, { kind: "spend.limit", dedupeKey: `spend.limit:${g.code}:${gate.reason}:${day}`, subject: "Spending limit reached: orders are on hold", message: `A ${g.code} order was held because it ${gate.reason}. Held orders wait for you: raise the limit in Settings or approve them. Latest held order id: ${orderId}.` }, now);
+      }
       continue;
     }
     if (!adapter) {

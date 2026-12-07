@@ -496,6 +496,84 @@ model SubscriptionRun {
   @@unique([subscriptionId, dueAt])
 }
 
+// ---- Automation runtime ----
+
+// One row per job: schedule, pause flag, lease (who is running it now) and failure streak.
+// The lease is taken with a single conditional UPDATE, so two workers can never both hold it.
+model JobState {
+  job                 String    @id
+  paused              Boolean   @default(false)
+  intervalMs          Int       @default(0)
+  nextRunAt           DateTime?
+  lastRunAt           DateTime?
+  lastSuccessAt       DateTime?
+  lastStatus          String?              // SUCCEEDED | FAILED | DEAD
+  lastError           String?
+  consecutiveFailures Int       @default(0)
+  deadLetteredAt      DateTime?            // set when retries are exhausted; automatic runs stop until the owner retries
+  leaseOwner          String?
+  leaseExpiresAt      DateTime?
+  heartbeatAt         DateTime?
+  currentRunId        String?
+  updatedAt           DateTime  @updatedAt
+}
+
+// One row per execution attempt (history, visible in the admin Automation page).
+model JobRun {
+  id          String    @id @default(cuid())
+  job         String
+  status      String    // RUNNING | SUCCEEDED | FAILED | ABANDONED (lease expired, process died) | SKIPPED
+  attempt     Int       @default(1)
+  trigger     String    @default("worker") // worker | cron | manual
+  owner       String?
+  startedAt   DateTime  @default(now())
+  heartbeatAt DateTime  @default(now())
+  finishedAt  DateTime?
+  durationMs  Int?
+  error       String?
+  result      Json?
+  @@index([job, startedAt])
+  @@index([status])
+}
+
+// Owner-visible alert, e.g. a job failing repeatedly or a stuck order. dedupeKey keeps one open alert per problem.
+model AutomationAlert {
+  id             String    @id @default(cuid())
+  kind           String    // job.failing | job.dead | order.stuck | supplier-order.stuck | lease.recovered
+  dedupeKey      String
+  subject        String
+  message        String
+  detail         Json?
+  createdAt      DateTime  @default(now())
+  lastSeenAt     DateTime  @default(now())
+  occurrences    Int       @default(1)
+  resolvedAt     DateTime?
+  acknowledgedAt DateTime?
+  @@index([resolvedAt, createdAt])
+  @@index([dedupeKey])
+}
+
+// Where discovery stopped for one supplier and keyword, so the next run continues there.
+model DiscoveryCursor {
+  id          String    @id @default(cuid())
+  supplier    String
+  keyword     String    @default("")
+  nextPage    Int       @default(1)
+  scanned     Int       @default(0)  // products read in the current pass
+  passes      Int       @default(0)  // completed full passes
+  completedAt DateTime?              // end of the last full pass; a new pass starts only after the rescan interval
+  updatedAt   DateTime  @updatedAt
+  @@unique([supplier, keyword])
+}
+
+// Per-supplier request budget: a fixed window counter shared by every process.
+model RateWindow {
+  supplier    String
+  windowStart DateTime
+  used        Int       @default(0)
+  @@id([supplier, windowStart])
+}
+
 // ---- Notifications: transactional outbox, suppression list, provider settings, auth tokens ----
 
 /** One queued email. Unique per template + event + recipient, so replays of an event never send twice. */

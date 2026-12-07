@@ -24,7 +24,7 @@ export default async function EmailAdmin({ searchParams }: { searchParams: Promi
         {cfg.provider === "dev-outbox" || !cfg.liveSendEnabled ? "· nothing leaves this server: messages are stored in the outbox only." : "· LIVE sending is authorised."}
       </p>
       {sp.msg ? <p role="status" className="rounded bg-blue-50 p-3 text-sm">{sp.msg}</p> : null}
-      {!cfg.adminAlertEmail ? <p className="rounded bg-amber-50 p-3 text-sm text-amber-900">No admin alert address is set, so job-failure, stuck-order and low-margin alerts are not being queued. Set one under Settings.</p> : null}
+      {!cfg.adminAlertEmail ? <p className="rounded bg-amber-50 p-3 text-sm text-amber-900">No owner alert address is set, so needs-attention alerts and the daily digest are not being emailed. Set one under Settings.</p> : null}
       <nav className="flex gap-2 text-sm" aria-label="Email sections">
         {TABS.map((t) => <Link key={t} href={`/admin/email?tab=${t}`} className={`rounded px-3 py-1 ${t === tab ? "bg-neutral-900 text-white" : "bg-neutral-100"}`}>{t[0].toUpperCase() + t.slice(1)}</Link>)}
       </nav>
@@ -119,7 +119,7 @@ function Settings({ cfg }: { cfg: Awaited<ReturnType<typeof getEmailConfig>> }) 
         <label>From address<input name="fromEmail" defaultValue={cfg.fromEmail} className="mt-1 w-full rounded border px-2 py-1" /></label>
         <label>From name<input name="fromName" defaultValue={cfg.fromName} className="mt-1 w-full rounded border px-2 py-1" /></label>
         <label>Reply-to (optional)<input name="replyTo" defaultValue={cfg.replyTo ?? ""} className="mt-1 w-full rounded border px-2 py-1" /></label>
-        <label>Admin alert address<input name="adminAlertEmail" defaultValue={cfg.adminAlertEmail ?? ""} className="mt-1 w-full rounded border px-2 py-1" /></label>
+        <label>Owner alert address (needs-attention emails and daily digest)<input name="adminAlertEmail" defaultValue={cfg.adminAlertEmail ?? ""} className="mt-1 w-full rounded border px-2 py-1" /></label>
         <label>API key {cfg.hasApiKey ? "(saved; leave blank to keep)" : "(not saved)"}<input name="apiKey" type="password" autoComplete="off" className="mt-1 w-full rounded border px-2 py-1" /></label>
         <label>Webhook secret {cfg.hasWebhookSecret ? "(saved)" : "(not saved)"}<input name="webhookSecret" type="password" autoComplete="off" className="mt-1 w-full rounded border px-2 py-1" /></label>
       </div>

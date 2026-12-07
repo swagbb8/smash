@@ -5,6 +5,7 @@ import type { PreparedCheckout } from "./checkout";
 import { canTransition, transitionOrder, type OrderDb } from "./order-state";
 import { recordEstimatedProfit } from "../finance/profit";
 import { queueLatePaymentNotice, queueOrderConfirmation } from "../email/events";
+import { raiseOwnerAlert } from "../email/owner-alerts";
 
 export function newOrderNumber(): string {
   const d = new Date();
@@ -63,9 +64,11 @@ export async function markOrderPaid(db: PrismaClient, session: Stripe.Checkout.S
   const paymentIntent = typeof session.payment_intent === "string" ? session.payment_intent : session.payment_intent?.id;
   const email = session.customer_details?.email ?? undefined;
 
+  let lateOrder: { id: string; number: string } | null = null;
   const result = await db.$transaction(async (tx) => {
-    const order = await tx.order.findUniqueOrThrow({ where: { id: found.id }, select: { id: true, status: true, email: true, couponCode: true, totalCents: true } });
+    const order = await tx.order.findUniqueOrThrow({ where: { id: found.id }, select: { id: true, number: true, status: true, email: true, couponCode: true, totalCents: true } });
     if (order.status === "FAILED") {
+      lateOrder = { id: order.id, number: order.number };
       await tx.orderEvent.create({ data: { orderId: order.id, type: "ATTENTION", message: "payment received for a checkout that already expired; review before fulfilling" } });
       await queueLatePaymentNotice(tx, { orderId: order.id, email: email ?? order.email });
       return { orderId: order.id, changed: false };
@@ -99,6 +102,10 @@ export async function markOrderPaid(db: PrismaClient, session: Stripe.Checkout.S
     if (opts.afterWrites) await opts.afterWrites();
     return { orderId: order.id, changed: true };
   });
+  if (lateOrder) {
+    const l = lateOrder as { id: string; number: string };
+    await raiseOwnerAlert(db, { kind: "order.failed", dedupeKey: `order.failed:late-payment:${l.id}`, subject: `Order ${l.number} was paid after its checkout expired`, message: `Money was taken for an order that had already failed. Review it: fulfil it by hand or refund it.` });
+  }
   if (result.changed) {
     // The profit estimate is fixed at the moment of sale. It runs after the payment commits, so a
     // failure here is recorded and can never undo the payment.

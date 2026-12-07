@@ -2,6 +2,8 @@ import type { PrismaClient } from "@prisma/client";
 import { getPricingPolicy } from "../commerce/policy";
 import { money } from "../format";
 import { siteUrl } from "./layout";
+import { raiseAlert } from "../automation/alerts";
+import { raiseOwnerAlert } from "./owner-alerts";
 import { enqueueEmail } from "./outbox";
 import { getEmailSettings } from "./settings";
 import type { TemplateName } from "./templates";
@@ -25,13 +27,11 @@ export async function alertAdmin(db: PrismaClient, kind: AlertKind, eventKey: st
   return r.queued ? { queued: true } : { queued: false, reason: r.reason };
 }
 
-/** Product recall hook for the compliance recall job. */
+/** Product recall hook for the compliance recall job: an open alert plus an owner email (needs attention). */
 export const alertRecall = (db: PrismaClient, r: { recallId: string; productTitle: string; source: string; action?: string }) =>
-  alertAdmin(db, "recall", r.recallId, {
-    title: `Recall: ${r.productTitle}`,
-    summary: r.action ?? "A listed product matches a recall notice. Review it before relisting.",
-    details: [["Product", r.productTitle], ["Source", r.source], ["Recall id", r.recallId]],
-    adminPath: "/admin/products",
+  raiseOwnerAlert(db, {
+    kind: "recall", dedupeKey: `recall:${r.recallId}`, subject: `Recall: ${r.productTitle}`,
+    message: `${r.action ?? "A listed product matches a recall notice. Review it before relisting."} Source: ${r.source}. Recall id: ${r.recallId}.`,
   });
 
 /** Collects every `error` string found anywhere inside a job result. */
@@ -58,49 +58,27 @@ export async function alertJobFailure(db: PrismaClient, job: string, errors: str
   });
 }
 
-export const STUCK_AFTER_HOURS = 24;
-
 /**
- * Looks for things only a human can fix and queues one alert per item (the item's id is the event key, so a
- * scan every few minutes never repeats itself): paid orders that stopped moving, supplier submissions whose
- * retries ran out, orders sold below the minimum profit, and customer emails that died.
+ * Things only the email system can see. Stuck and failed orders are detected by the automation watchdog (its
+ * alerts reach the owner through the owner-alert rules), so they are not repeated here.
+ *  - orders sold under the minimum profit become warnings (daily digest, never one email per order);
+ *  - customer emails that failed every retry become ONE needs-attention alert, resolved when none remain.
  */
-export async function scanAdminAlerts(db: PrismaClient, now = new Date()): Promise<{ stuck: number; flagged: number; lowMargin: number; deadEmails: number }> {
-  const s = await getEmailSettings(db);
-  const out = { stuck: 0, flagged: 0, lowMargin: 0, deadEmails: 0 };
-  if (!s.adminAlertEmail) return out;
-  const q = async (p: ReturnType<typeof alertAdmin>) => ((await p).queued ? 1 : 0);
-
-  const cutoff = new Date(now.getTime() - STUCK_AFTER_HOURS * 3_600_000);
-  const stuck = await db.order.findMany({ where: { status: { in: ["PAID", "ON_HOLD", "SUBMITTED_TO_SUPPLIER"] }, updatedAt: { lt: cutoff } }, select: { id: true, number: true, status: true, updatedAt: true }, take: 50 });
-  for (const o of stuck) {
-    out.stuck += await q(alertAdmin(db, "stuck_order", `${o.id}:${o.status}`, {
-      title: `Order ${o.number} stuck in ${o.status}`, summary: `This order has not changed for more than ${STUCK_AFTER_HOURS} hours.`,
-      details: [["Order", o.number], ["Status", o.status], ["Last change (UTC)", o.updatedAt.toISOString().slice(0, 16).replace("T", " ")]], adminPath: "/admin/orders",
-    }));
-  }
-  const flagged = await db.supplierOrder.findMany({ where: { flaggedAt: { not: null }, status: "FAILED" }, include: { order: { select: { number: true } }, supplier: { select: { code: true } } }, take: 50 });
-  for (const f of flagged) {
-    out.flagged += await q(alertAdmin(db, "stuck_order", `so:${f.id}`, {
-      title: `Supplier submission failed for ${f.order.number}`, summary: "Automatic retries are exhausted. The order needs your attention.",
-      details: [["Order", f.order.number], ["Supplier", f.supplier.code], ["Attempts", String(f.attempts)], ["Last error", (f.lastError ?? "").slice(0, 300)]], adminPath: "/admin/orders",
-    }));
-  }
+export async function scanAdminAlerts(db: PrismaClient, now = new Date()): Promise<{ lowMargin: number; deadEmails: number }> {
+  const out = { lowMargin: 0, deadEmails: 0 };
   const policy = await getPricingPolicy(db);
   const low = await db.orderProfit.findMany({ where: { estProfitCents: { lt: policy.minProfitCents }, estimatedAt: { gt: new Date(now.getTime() - 7 * 86_400_000) } }, include: { order: { select: { number: true } } }, take: 50 });
   for (const p of low) {
     if (p.estProfitCents === null) continue;
-    out.lowMargin += await q(alertAdmin(db, "low_margin", p.orderId, {
-      title: `Low margin on order ${p.order.number}`, summary: "Estimated profit is below your minimum profit per order.",
-      details: [["Order", p.order.number], ["Estimated profit", money(p.estProfitCents)], ["Minimum", money(policy.minProfitCents)]], adminPath: "/admin/finance",
-    }));
+    await raiseAlert(db, { kind: "order.low-margin", dedupeKey: `order.low-margin:${p.orderId}`, subject: `Order ${p.order.number}`, message: `Estimated profit ${money(p.estProfitCents)} is below the minimum ${money(policy.minProfitCents)}.` }, now);
+    out.lowMargin++;
   }
-  const dead = await db.emailMessage.findMany({ where: { status: "DEAD", category: { not: "ADMIN" }, createdAt: { gt: new Date(now.getTime() - 7 * 86_400_000) } }, take: 50 });
-  for (const m of dead) {
-    out.deadEmails += await q(alertAdmin(db, "job_failure", `email:${m.id}`, {
-      title: `Email could not be delivered: ${m.template}`, summary: "The message failed every retry. Fix the cause and requeue it from Admin > Email.",
-      details: [["Template", m.template], ["Last error", (m.lastError ?? "").slice(0, 300)]], adminPath: "/admin/email",
-    }));
+  const dead = await db.emailMessage.findMany({ where: { status: "DEAD", category: { not: "ADMIN" }, createdAt: { gt: new Date(now.getTime() - 7 * 86_400_000) } }, select: { template: true, lastError: true }, take: 100 });
+  if (dead.length > 0) {
+    await raiseOwnerAlert(db, { kind: "email.dead", dedupeKey: "email.dead", subject: `${dead.length} customer email${dead.length === 1 ? "" : "s"} could not be delivered`, message: `Every retry failed (latest: ${(dead[0].lastError ?? "unknown").slice(0, 200)}). Fix the provider settings, then requeue them from Admin > Email.` }, now);
+    out.deadEmails = dead.length;
+  } else {
+    await db.automationAlert.updateMany({ where: { dedupeKey: "email.dead", resolvedAt: null }, data: { resolvedAt: now } });
   }
   return out;
 }

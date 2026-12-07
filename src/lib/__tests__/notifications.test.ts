@@ -13,6 +13,9 @@ import { PostmarkProvider } from "../email/providers/postmark";
 import { chooseProvider } from "../email/providers";
 import { parsePostmarkEvent, parseResendEvent, verifyPostmarkBasicAuth, verifyResendSignature } from "../email/webhooks";
 import { alertAdmin, extractJobErrors, scanAdminAlerts } from "../email/alerts";
+import { detectWorkerDown, enqueueOwnerAlert, queueDailyDigest, raiseOwnerAlert, runOwnerAlertSweep, severityOf } from "../email/owner-alerts";
+import { queueOwnerAlert } from "../automation/owner-notify";
+import { raiseAlert } from "../automation/alerts";
 import { requestPasswordReset, resetPassword, requestEmailVerification, verifyEmail } from "../accounts/tokens";
 import { signUp } from "../accounts/service";
 import { sha256Hex } from "../security/compare";
@@ -27,7 +30,7 @@ const NOW = new Date("2026-12-07T12:00:00Z");
 beforeAll(async () => { await db.$connect(); });
 afterAll(async () => { await db.$disconnect(); });
 beforeEach(async () => {
-  await db.$executeRawUnsafe(`TRUNCATE "EmailMessage","EmailSuppression","EmailSettings","AuthToken","AuthThrottle","CustomerSession","Customer","OrderEvent","Refund","SupplierOrder","OrderItem","Order","AuditLog" RESTART IDENTITY CASCADE`);
+  await db.$executeRawUnsafe(`TRUNCATE "EmailMessage","EmailSuppression","EmailSettings","AuthToken","AuthThrottle","CustomerSession","Customer","OrderEvent","Refund","SupplierOrder","OrderItem","Order","AuditLog","AutomationAlert","JobRun","JobState" RESTART IDENTITY CASCADE`);
 });
 
 const rows = () => db.emailMessage.findMany({ orderBy: { createdAt: "asc" } });
@@ -463,15 +466,130 @@ describe("admin alerts", () => {
   it("extracts errors from nested job results", () => {
     expect(extractJobErrors({ result: [{ error: "a" }, { x: { errors: ["b", "c"] } }] })).toEqual(["a", "b", "c"]);
   });
-  it("the scan flags stuck orders and low-margin sales once each, however often it runs", async () => {
+  it("the scan turns low-margin sales into warnings (never one email each) and dead emails into one alert", async () => {
     await saveEmailSettings(db, { provider: "dev-outbox", fromEmail: "", fromName: "", adminAlertEmail: "owner@example.com", liveSendEnabled: false });
     const o = await db.order.create({ data: { number: "SM-S-1", email: "s@example.com", status: "PAID", subtotalCents: 1, totalCents: 1, shippingAddress: {} } });
-    await db.$executeRaw`UPDATE "Order" SET "updatedAt" = ${new Date(NOW.getTime() - 48 * 3_600_000)} WHERE id = ${o.id}`;
     await db.orderProfit.create({ data: { orderId: o.id, estimatedAt: NOW, estRevenueCents: 1, estProductCostCents: 1, estShippingCents: 0, estPaymentFeeCents: 0, estRefundAllowanceCents: 0, estProfitCents: 1 } });
-    const a = await scanAdminAlerts(db, NOW);
-    const b = await scanAdminAlerts(db, NOW);
-    expect(a).toMatchObject({ stuck: 1, lowMargin: 1 });
-    expect(b).toMatchObject({ stuck: 0, lowMargin: 0 });
-    expect((await rows()).map((r) => r.template).sort()).toEqual(["admin_low_margin", "admin_stuck_order"]);
+    await db.emailMessage.create({ data: { template: "order_delivered", category: "TRANSACTIONAL", eventKey: "d1", toEmail: "x@example.com", payload: {}, status: "DEAD", lastError: "resend 403", createdAt: NOW } });
+    expect(await scanAdminAlerts(db, NOW)).toMatchObject({ lowMargin: 1, deadEmails: 1 });
+    await scanAdminAlerts(db, NOW);
+    expect((await db.automationAlert.findMany()).map((a) => a.kind).sort()).toEqual(["email.dead", "order.low-margin"]);
+    expect((await rows()).filter((r) => r.template === "owner_alert")).toHaveLength(1); // only the dead-email alert; the warning waits for the digest
+  });
+});
+
+describe("owner alert emails", () => {
+  const alert = (over: Partial<Parameters<typeof enqueueOwnerAlert>[1]> = {}) => ({ kind: "job.dead", dedupeKey: "job.dead:fulfil", subject: "fulfil", message: "Job failed 6 times", ...over });
+  const withOwner = () => saveEmailSettings(db, { provider: "dev-outbox", fromEmail: "", fromName: "", adminAlertEmail: "owner@example.com", liveSendEnabled: false });
+
+  it("classifies severity: needs-attention kinds, flagged supplier orders, warnings, explicit values", () => {
+    for (const k of ["job.dead", "order.failed", "supplier.suspended", "product.hidden", "spend.limit", "recall", "worker.down"]) expect(severityOf({ kind: k, dedupeKey: k })).toBe("needs_attention");
+    expect(severityOf({ kind: "job.failing", dedupeKey: "x" })).toBe("warning");
+    expect(severityOf({ kind: "supplier-order.stuck", dedupeKey: "supplier-order.stuck:flagged:1" })).toBe("needs_attention");
+    expect(severityOf({ kind: "supplier-order.stuck", dedupeKey: "supplier-order.stuck:unshipped:1" })).toBe("warning");
+    expect(severityOf({ kind: "job.dead", dedupeKey: "x", severity: "info" })).toBe("info");
+  });
+  it("emails a needs-attention alert once; warnings, notifyOwner:false and a missing address queue nothing", async () => {
+    expect((await enqueueOwnerAlert(db, alert(), NOW))).toEqual({ queued: false, reason: "no owner alert address configured" });
+    await withOwner();
+    expect((await enqueueOwnerAlert(db, alert({ kind: "job.failing", dedupeKey: "job.failing:x" }), NOW)).queued).toBe(false);
+    expect((await enqueueOwnerAlert(db, alert({ notifyOwner: false }), NOW)).queued).toBe(false);
+    expect((await enqueueOwnerAlert(db, alert(), NOW)).queued).toBe(true);
+    const r = (await rows()).filter((m) => m.template === "owner_alert");
+    expect(r).toHaveLength(1);
+    expect(r[0].toEmail).toBe("owner@example.com");
+  });
+  it("sends at most one email per alert key per 6 hours, across a window boundary, then again after", async () => {
+    await withOwner();
+    const t0 = new Date("2026-12-07T05:59:00Z"); // 6-hour buckets end at 06:00
+    expect((await enqueueOwnerAlert(db, alert(), t0)).queued).toBe(true);
+    await db.emailMessage.updateMany({ data: { createdAt: t0 } });
+    expect((await enqueueOwnerAlert(db, alert(), new Date("2026-12-07T06:01:00Z"))).queued).toBe(false); // new bucket, still within 6 h
+    expect((await enqueueOwnerAlert(db, alert({ dedupeKey: "job.dead:sync" }), new Date("2026-12-07T06:01:00Z"))).queued).toBe(true); // other key unaffected
+    expect((await enqueueOwnerAlert(db, alert(), new Date("2026-12-07T12:00:00Z"))).queued).toBe(true); // 6 h later
+  });
+  it("parallel raisers of one alert still produce one email", async () => {
+    await withOwner();
+    await Promise.all(Array.from({ length: 6 }, () => enqueueOwnerAlert(db, alert(), NOW)));
+    expect((await rows()).filter((m) => m.template === "owner_alert")).toHaveLength(1);
+  });
+  it("the automation hook queueOwnerAlert goes through the outbox and is delivered to the dev outbox", async () => {
+    await withOwner();
+    expect((await queueOwnerAlert(alert({ dedupeKey: "job.dead:tracking", subject: "tracking" }), db)).queued).toBe(true);
+    expect((await rows())[0].status).toBe("PENDING"); // queued, not sent inline
+    await runEmailDelivery(db, { now: NOW });
+    const m = (await rows())[0];
+    expect(m).toMatchObject({ status: "SENT", provider: "dev-outbox" });
+    expect(m.subject).toContain("Needs your attention");
+    expect(m.html).toContain("/admin/automation");
+  });
+  it("raiseOwnerAlert opens one AutomationAlert and emails once however many times it recurs", async () => {
+    await withOwner();
+    for (let i = 0; i < 4; i++) await raiseOwnerAlert(db, { kind: "spend.limit", dedupeKey: "spend.limit:cj:daily", subject: "Spending limit reached", message: "held" });
+    expect(await db.automationAlert.count()).toBe(1);
+    expect((await db.automationAlert.findFirstOrThrow()).occurrences).toBe(4);
+    expect((await rows()).filter((m) => m.template === "owner_alert")).toHaveLength(1);
+  });
+  it("the sweep emails open needs-attention alerts raised elsewhere, skipping acknowledged and resolved ones", async () => {
+    await withOwner();
+    await raiseAlert(db, { kind: "job.dead", dedupeKey: "job.dead:a", subject: "a", message: "m" });
+    await raiseAlert(db, { kind: "job.dead", dedupeKey: "job.dead:b", subject: "b", message: "m" });
+    const c = await raiseAlert(db, { kind: "job.dead", dedupeKey: "job.dead:c", subject: "c", message: "m" });
+    await db.automationAlert.update({ where: { id: c.id }, data: { acknowledgedAt: NOW } });
+    await raiseAlert(db, { kind: "job.dead", dedupeKey: "job.dead:d", subject: "d", message: "m" }).then((d) => db.automationAlert.update({ where: { id: d.id }, data: { resolvedAt: NOW } }));
+    const rep = await runOwnerAlertSweep(db, NOW);
+    expect(rep.emailed).toBe(2);
+    expect((await runOwnerAlertSweep(db, NOW)).emailed).toBe(0);
+  });
+  it("the daily digest lists warnings once per day, after the digest hour, and is empty-safe", async () => {
+    await withOwner();
+    expect(await queueDailyDigest(db, new Date("2026-12-07T15:00:00Z"))).toBe("none");
+    await raiseAlert(db, { kind: "job.failing", dedupeKey: "job.failing:sync", subject: "sync", message: "failed 3 times" }, new Date("2026-12-07T10:00:00Z"));
+    expect(await queueDailyDigest(db, new Date("2026-12-07T09:00:00Z"))).toBe("not-yet");
+    expect(await queueDailyDigest(db, new Date("2026-12-07T15:00:00Z"))).toBe("sent");
+    expect(await queueDailyDigest(db, new Date("2026-12-07T16:00:00Z"))).toBe("queued-already");
+    const d = (await rows()).filter((m) => m.template === "owner_digest");
+    expect(d).toHaveLength(1);
+    await runEmailDelivery(db, { now: NOW });
+    expect((await rows()).find((m) => m.template === "owner_digest")!.html).toContain("failed 3 times");
+  });
+  it("detects a worker that has been silent for more than 15 minutes, and clears when it returns", async () => {
+    await withOwner();
+    expect(await detectWorkerDown(db, NOW)).toBe("never-ran");
+    await db.jobRun.create({ data: { job: "watchdog", status: "SUCCEEDED", trigger: "worker", startedAt: new Date(NOW.getTime() - 10 * 60_000) } });
+    expect(await detectWorkerDown(db, NOW)).toBe("up");
+    const later = new Date(NOW.getTime() + 10 * 60_000); // 20 minutes since the last worker run
+    expect(await detectWorkerDown(db, later)).toBe("down");
+    await db.jobRun.create({ data: { job: "email", status: "SUCCEEDED", trigger: "cron", startedAt: later } }); // a cron run is not the worker
+    expect(await detectWorkerDown(db, later)).toBe("down");
+    expect((await runOwnerAlertSweep(db, later)).workerDown).toBe("down");
+    const m = (await rows()).filter((r) => r.template === "owner_alert");
+    expect(m).toHaveLength(1);
+    expect((m[0].payload as { title: string }).title).toContain("worker");
+    await db.jobRun.create({ data: { job: "watchdog", status: "SUCCEEDED", trigger: "worker", startedAt: later } });
+    await runOwnerAlertSweep(db, later);
+    expect((await db.automationAlert.findFirstOrThrow({ where: { dedupeKey: "worker.down" } })).resolvedAt).not.toBeNull();
+  });
+  it("a recall match raises an owner alert", async () => {
+    await withOwner();
+    const { alertRecall } = await import("../email/alerts");
+    await alertRecall(db, { recallId: "26-123", productTitle: "Space Heater", source: "CPSC" });
+    expect((await rows()).filter((m) => m.template === "owner_alert")).toHaveLength(1);
+  });
+  it("a payment on an expired checkout alerts the owner", async () => {
+    await withOwner();
+    const { order, session } = await paidOrderFixture();
+    await db.order.update({ where: { id: order.id }, data: { status: "FAILED" } });
+    await markOrderPaid(db, session);
+    expect((await db.automationAlert.findFirstOrThrow()).kind).toBe("order.failed");
+    expect((await rows()).map((m) => m.template).sort()).toEqual(["owner_alert", "payment_received"]);
+  });
+  it("owner emails use the dev outbox by default: nothing reaches a provider", async () => {
+    await withOwner();
+    const f = fetchReturning(200, { id: "x" });
+    await enqueueOwnerAlert(db, alert(), NOW);
+    await runEmailDelivery(db, { now: NOW, fetchImpl: f });
+    expect(f).not.toHaveBeenCalled();
+    expect((await rows())[0].provider).toBe("dev-outbox");
   });
 });

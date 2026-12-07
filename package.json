@@ -11,6 +11,7 @@
     "db:generate": "prisma generate",
     "seed": "tsx scripts/seed.ts",
     "automation": "tsx scripts/automation.ts",
+    "worker": "tsx scripts/worker.ts",
     "test": "vitest run",
     "typecheck": "tsc --noEmit"
   },
