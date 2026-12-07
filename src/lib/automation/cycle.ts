@@ -7,13 +7,17 @@ import { submitOrderToSuppliers, retryDueSupplierOrders, syncTracking } from "./
 import { retryStripeEvents } from "../payments/stripe-events";
 import { refreshTrendScores } from "../storefront/trending";
 import { runReturnsSweep } from "../returns/sweep";
+import { runEmailDelivery } from "../email/delivery";
+import { runOwnerAlertSweep } from "../email/owner-alerts";
+import { scanAdminAlerts } from "../email/alerts";
+import { pruneAuthTokens } from "../accounts/tokens";
 import { withRateBudget, pruneRateWindows } from "./rate";
 import { detectStuckOrders } from "./stuck";
 import { pruneAutomationData, recoverStaleLeases } from "./jobs";
 import type { SupplierAdapter } from "../supplier/types";
 
-export type JobName = "discover" | "sync" | "reprice" | "fulfil" | "tracking" | "retry" | "watchdog";
-export const JOB_NAMES: JobName[] = ["discover", "sync", "reprice", "fulfil", "tracking", "retry", "watchdog"];
+export type JobName = "discover" | "sync" | "reprice" | "fulfil" | "tracking" | "retry" | "watchdog" | "email";
+export const JOB_NAMES: JobName[] = ["discover", "sync", "reprice", "fulfil", "tracking", "retry", "watchdog", "email"];
 
 /**
  * Decides whether a job result means the job failed (and should be retried with backoff) rather than finished.
@@ -44,6 +48,8 @@ export function failureOf(result: unknown): string | null {
  */
 export async function runJob(job: JobName, opts: { discoverBudgetMs?: number; syncBudgetMs?: number } = {}) {
   if (job === "watchdog") return runWatchdog();
+  // Email delivery is not supplier spending, so an emergency shutdown must not stop password resets or receipts.
+  if (job === "email") return runEmailJob();
   const controls = await getControls();
   if (controls.emergencyShutdown) return { job, skipped: "emergency shutdown active" };
   // Every supplier read draws from a budget shared by all processes, so a worker, a cron call and the admin
@@ -79,6 +85,19 @@ export async function runJob(job: JobName, opts: { discoverBudgetMs?: number; sy
   }
   await db.auditLog.create({ data: { actor: "worker", action: `job.${job}`, detail: { suppliers: [...adapters.keys()], result: JSON.parse(JSON.stringify(result)) } } }).catch(() => {});
   return { job, result };
+}
+
+/** Sends due emails, then looks for things the owner must act on and queues alerts for them. */
+async function runEmailJob() {
+  const delivery = await runEmailDelivery(db);
+  const alerts = await scanAdminAlerts(db).catch((e) => ({ error: (e as Error).message }));
+  const owner = await runOwnerAlertSweep(db).catch((e) => ({ error: (e as Error).message }));
+  await pruneAuthTokens(db).catch(() => {});
+  const result = { delivery, alerts, owner };
+  if (delivery.claimed > 0 || delivery.dead > 0) {
+    await db.auditLog.create({ data: { actor: "worker", action: "job.email", detail: JSON.parse(JSON.stringify(result)) } }).catch(() => {});
+  }
+  return { job: "email" as const, result };
 }
 
 /** Housekeeping and detection that must keep working even during an emergency shutdown. Read-only toward suppliers. */

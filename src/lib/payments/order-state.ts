@@ -1,4 +1,5 @@
 import type { OrderStatus, Prisma, PrismaClient } from "@prisma/client";
+import { queueOrderCancelled } from "../email/events";
 
 /** Anything that can run an order write: the root client or an open interactive transaction. */
 export type OrderDb = PrismaClient | Prisma.TransactionClient;
@@ -83,6 +84,11 @@ export async function transitionOrder(db: OrderDb, orderId: string, to: OrderSta
   }
   if (opts.message) {
     await db.orderEvent.create({ data: { orderId, type: opts.type ?? to, message: opts.message } });
+  }
+  // Cancellation has one entry point for every caller (returns, support, admin), so the email is queued here.
+  if (to === "CANCELLED") {
+    const o = await db.order.findUniqueOrThrow({ where: { id: orderId }, select: { email: true } });
+    await queueOrderCancelled(db, { orderId, email: o.email });
   }
   return { changed: true, from, to };
 }

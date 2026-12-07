@@ -2,6 +2,7 @@ import type { PrismaClient } from "@prisma/client";
 import type Stripe from "stripe";
 import { CANCELLABLE_STATUSES, REFUNDABLE_STATUSES, transitionOrder, canTransition } from "./order-state";
 import { getSupportPolicy } from "../support/policy";
+import { queueRefundIssued } from "../email/events";
 
 export class RefundError extends Error {
   constructor(message: string) {
@@ -139,6 +140,9 @@ export async function finalizeRefundSuccess(
     const n = await tx.refund.updateMany({ where: { id: refund.id, status: "PENDING" }, data: { status: "SUCCEEDED", stripeRefundId, error: null } });
     if (n.count === 1) {
       await tx.orderEvent.create({ data: { orderId: refund.orderId, type: "REFUND", message: `refunded ${refund.amountCents} cents (${stripeRefundId}): ${refund.reason || "no reason given"}` } });
+      // The customer email is an outbox row in the same transaction: written only by the writer that settled the refund.
+      const { email } = await tx.order.findUniqueOrThrow({ where: { id: refund.orderId }, select: { email: true } });
+      await queueRefundIssued(tx, { refundId: refund.id, email });
     }
     return n.count === 1;
   });

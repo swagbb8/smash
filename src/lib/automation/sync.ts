@@ -1,4 +1,5 @@
 import type { PrismaClient } from "@prisma/client";
+import { raiseOwnerAlert } from "../email/owner-alerts";
 import type { SupplierAdapter } from "../supplier/types";
 import { evaluateEligibility } from "../commerce/catalog-rules";
 import { estimateNetProfitCents } from "../commerce/pricing";
@@ -112,6 +113,10 @@ async function syncBatch(db: PrismaClient, adapter: SupplierAdapter, policy: Pri
       if (!elig.eligible) {
         await unpublishListing(db, l.id, l.productId, elig.reasons.join("; "));
         report.unpublished++;
+        if (elig.reasons.some((r) => r === "net profit below minimum" || r === "retail price not above cost")) {
+          // One alert per supplier per day (its count grows), so a bad price change never means hundreds of emails.
+          await raiseOwnerAlert(db, { kind: "product.hidden", dedupeKey: `product.hidden:${adapter.code}:${new Date().toISOString().slice(0, 10)}`, subject: `Products hidden as unprofitable (${adapter.code})`, message: `Products from ${adapter.code} were hidden automatically because they would lose money. Latest: ${l.product.title}.` });
+        }
       } else {
         report.repriced++;
       }

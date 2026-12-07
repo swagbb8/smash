@@ -169,13 +169,15 @@ model SupplierVariant {
 }
 
 model Customer {
-  id            String            @id @default(cuid())
-  email         String            @unique
-  name          String?
-  passwordHash  String? // scrypt, see src/lib/accounts/password.ts
-  createdAt     DateTime          @default(now())
-  orders        Order[]
-  sessions      CustomerSession[]
+  id           String   @id @default(cuid())
+  email        String   @unique
+  name         String?
+  passwordHash String?  // scrypt, see src/lib/accounts/password.ts
+  emailVerifiedAt DateTime? // set when the customer proves control of the address (verification or reset link)
+  createdAt    DateTime @default(now())
+  authTokens   AuthToken[]
+  orders       Order[]
+  sessions     CustomerSession[]
   subscriptions Subscription[]
 }
 
@@ -776,6 +778,76 @@ model RateWindow {
   windowStart DateTime
   used        Int       @default(0)
   @@id([supplier, windowStart])
+}
+
+// ---- Notifications: transactional outbox, suppression list, provider settings, auth tokens ----
+
+/** One queued email. Unique per template + event + recipient, so replays of an event never send twice. */
+model EmailMessage {
+  id                String    @id @default(cuid())
+  template          String
+  category          String    // TRANSACTIONAL | NOTIFICATION (unsubscribable) | ADMIN
+  eventKey          String    // identifies the business event, e.g. an order id or refund id
+  toEmail           String    // normalised (trimmed, lower case)
+  payload           Json      // ids and values the template needs; rendered at send time from fresh data
+  sensitive         Boolean   @default(false) // body carries a secret link; scrubbed after send
+  forceDevOutbox    Boolean   @default(false) // test sends: never leave the dev outbox, whatever the provider setting
+  subject           String?
+  html              String?
+  text              String?
+  status            String    @default("PENDING") // PENDING | SENDING | SENT | SUPPRESSED | DEAD
+  provider          String?   // provider that handled it: dev-outbox | resend | postmark
+  providerMessageId String?
+  attempts          Int       @default(0)
+  nextAttemptAt     DateTime  @default(now())
+  lockedUntil       DateTime? // lease while a delivery worker holds the row
+  lastError         String?
+  sentAt            DateTime?
+  scrubbedAt        DateTime?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  @@unique([template, eventKey, toEmail])
+  @@index([status, nextAttemptAt])
+  @@index([toEmail])
+  @@index([createdAt])
+}
+
+/** Addresses we must not send to. UNSUBSCRIBE blocks non-transactional mail only; every other reason blocks all mail. */
+model EmailSuppression {
+  id        String   @id @default(cuid())
+  email     String   @unique
+  reason    String   // HARD_BOUNCE | COMPLAINT | UNSUBSCRIBE | MANUAL
+  detail    String?
+  createdAt DateTime @default(now())
+}
+
+/** Singleton. The provider API key lives in encryptedCredentials (AES-256-GCM, same envelope as supplier credentials). */
+model EmailSettings {
+  id                   String   @id @default("singleton")
+  provider             String   @default("dev-outbox") // dev-outbox | resend | postmark
+  fromEmail            String   @default("")
+  fromName             String   @default("")
+  replyTo              String?
+  adminAlertEmail      String?
+  liveSendEnabled      Boolean  @default(false) // owner authorisation: a real provider sends nothing until this is on
+  encryptedCredentials String?
+  updatedAt            DateTime @updatedAt
+}
+
+/** Single-use, expiring token for password reset or email verification. Only the SHA-256 of the token is stored. */
+model AuthToken {
+  id         String    @id @default(cuid())
+  purpose    String    // PASSWORD_RESET | EMAIL_VERIFY
+  tokenHash  String    @unique
+  customerId String
+  customer   Customer  @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  email      String
+  expiresAt  DateTime
+  usedAt     DateTime?
+  createdAt  DateTime  @default(now())
+
+  @@index([customerId, purpose])
 }
 
 // ---------------------------------------------------------------------------------------------
