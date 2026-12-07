@@ -41,11 +41,12 @@ export async function submitContact(
   if (!EMAIL.test(email)) return { ok: false, error: "Enter a valid email address." };
   if (subject.length < 3) return { ok: false, error: "Add a short subject." };
   if (message.length < 10) return { ok: false, error: "Tell us a little more so we can help (at least 10 characters)." };
-  const ipKey = input.ip ?? "global";
-  if ((await lockedUntil(db, "contact-ip", ipKey)) || (await lockedUntil(db, "contact-email", email))) {
+  // Without a trusted client IP the per-IP limit is skipped (one shared bucket would block everyone); the per-email limit still applies.
+  const ip = input.ip;
+  if ((ip && (await lockedUntil(db, "contact-ip", ip))) || (await lockedUntil(db, "contact-email", email))) {
     return { ok: false, error: "You have sent several messages recently. Please wait a while before sending another.", throttled: true };
   }
-  await countFailure(db, "contact-ip", ipKey);
+  if (ip) await countFailure(db, "contact-ip", ip);
   await countFailure(db, "contact-email", email);
 
   let orderId: string | null = null;
