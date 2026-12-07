@@ -1,0 +1,28 @@
+# systemd unit for the always-on automation worker.
+#   sudo cp deploy/smash-worker.service /etc/systemd/system/
+#   sudo systemctl daemon-reload && sudo systemctl enable --now smash-worker
+#   journalctl -u smash-worker -f
+# Edit User, WorkingDirectory and the EnvironmentFile path. The env file holds DATABASE_URL, SECRETS_KEY, etc. (chmod 600).
+[Unit]
+Description=SMASH automation worker
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=smash
+WorkingDirectory=/opt/smash
+EnvironmentFile=/etc/smash/worker.env
+Environment=NODE_ENV=production
+ExecStart=/usr/bin/npm run worker
+Restart=always
+RestartSec=5
+# SIGTERM lets running jobs finish; give them a minute before systemd kills the process.
+KillSignal=SIGTERM
+TimeoutStopSec=75
+NoNewPrivileges=true
+ProtectSystem=full
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

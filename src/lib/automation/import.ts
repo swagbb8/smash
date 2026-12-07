@@ -13,7 +13,14 @@ export interface ImportReport {
   excluded: number;
   merged: number;
   errors: { externalId?: string; message: string }[];
+  /** Set when resuming from a stored cursor: the page each keyword started from. */
+  resumedFrom?: Record<string, number>;
+  /** True when every keyword finished its pass (or is waiting out the rescan interval). */
+  complete?: boolean;
 }
+
+/** After a full pass over a supplier's catalogue, discovery waits this long before starting another pass. */
+export const DEFAULT_RESCAN_AFTER_MS = 7 * 24 * 3_600_000;
 
 /**
  * Imports products from one supplier. Errors are caught per product, so one bad item
@@ -22,7 +29,13 @@ export interface ImportReport {
 export async function importFromSupplier(
   db: PrismaClient,
   adapter: SupplierAdapter,
-  opts: { keywords?: string[]; pagesPerKeyword?: number; pageSize?: number; policy?: PricingPolicy; deadline?: number } = {},
+  opts: {
+    keywords?: string[]; pagesPerKeyword?: number; pageSize?: number; policy?: PricingPolicy; deadline?: number;
+    // keyword-search walk (automation): resume from DiscoveryCursor rows
+    resume?: boolean; rescanAfterMs?: number; maxPages?: number;
+    // catalogue walk (adapters with listCatalogPage): cursor stored on the supplier row
+    startCursor?: string | null; onCursor?: (next: string | null) => Promise<void>;
+  } = {},
 ): Promise<ImportReport> {
   const policy = opts.policy ?? (await getPricingPolicy(db));
   const report: ImportReport = { supplier: adapter.code, scanned: 0, published: 0, excluded: 0, merged: 0, errors: [] };
@@ -32,23 +45,79 @@ export async function importFromSupplier(
     create: { code: adapter.code, name: adapter.name, enabled: true },
   });
 
-  const keywords = opts.keywords?.length ? opts.keywords : [""];
-  for (const keyword of keywords) {
-    // No product cap: pages are read until the supplier returns an empty page or the time budget ends.
-    // Re-running is safe: dedupeKey merges existing products, so a stopped run resumes by re-reading.
-    for (let page = 1; page <= (opts.pagesPerKeyword ?? Number.MAX_SAFE_INTEGER); page++) {
-      if (opts.deadline && Date.now() > opts.deadline) {
+  // Cursor-based walk (adapters that expose listCatalogPage): uncapped, full detail per page, resumable.
+  if (adapter.listCatalogPage && !opts.keywords?.length) {
+    // Callers that pass nothing (the worker cycle) still resume: the cursor lives on the supplier row.
+    let cursor = opts.startCursor !== undefined ? opts.startCursor : supplier.importCursor;
+    // A finished pass (cursor null, stamped recently) is not rescanned until rescanAfterMs has passed.
+    if (opts.resume && opts.startCursor === undefined && cursor === null && supplier.importCursorAt
+      && Date.now() - supplier.importCursorAt.getTime() < (opts.rescanAfterMs ?? DEFAULT_RESCAN_AFTER_MS)) {
+      return report;
+    }
+    let pagesThisRun = 0;
+    const persist = opts.onCursor ?? (async (next: string | null) => { await db.supplier.update({ where: { id: supplier.id }, data: { importCursor: next, importCursorAt: new Date() } }); });
+    for (;;) {
+      if ((opts.deadline && Date.now() > opts.deadline) || (opts.maxPages && pagesThisRun >= opts.maxPages)) {
         report.errors.push({ message: "time budget reached; the next run continues the import" });
         return report;
       }
+      let page;
+      try {
+        page = await adapter.listCatalogPage(cursor, opts.pageSize ?? 50);
+      } catch (e) {
+        report.errors.push({ message: `catalogue page failed: ${(e as Error).message}; the next run resumes from the saved cursor` });
+        return report; // cursor is kept
+      }
+      for (const d of page.items) {
+        report.scanned++;
+        try { await upsertDetail(db, adapter, supplier.id, d, policy, report); } catch (e) { report.errors.push({ externalId: d.externalId, message: (e as Error).message }); }
+      }
+      pagesThisRun++;
+      cursor = page.nextCursor;
+      await persist(cursor);
+      if (cursor === null) return report;
+    }
+  }
+
+  const keywords = opts.keywords?.length ? opts.keywords : [""];
+  let pagesThisRun = 0;
+  report.complete = true;
+  for (const keyword of keywords) {
+    // No product cap: pages are read until the supplier returns an empty page or the time budget ends.
+    // With resume, a cursor row records the next page after every page, so a stopped or crashed run is
+    // continued by the next one instead of re-reading from page 1. A page that was only half done is
+    // simply read again; every write is an upsert keyed on supplier id, so that is harmless.
+    let startPage = 1;
+    let cursor: { id: string } | null = null;
+    if (opts.resume) {
+      let c = await db.discoveryCursor.upsert({ where: { supplier_keyword: { supplier: adapter.code, keyword } }, update: {}, create: { supplier: adapter.code, keyword } });
+      if (c.completedAt) {
+        if (Date.now() - c.completedAt.getTime() < (opts.rescanAfterMs ?? DEFAULT_RESCAN_AFTER_MS)) continue; // finished recently; nothing to scan
+        c = await db.discoveryCursor.update({ where: { id: c.id }, data: { nextPage: 1, scanned: 0, completedAt: null } });
+      }
+      cursor = c;
+      startPage = c.nextPage;
+      (report.resumedFrom ??= {})[keyword] = startPage;
+    }
+    for (let page = startPage; page <= (opts.pagesPerKeyword ?? Number.MAX_SAFE_INTEGER); page++) {
+      if ((opts.deadline && Date.now() > opts.deadline) || (opts.maxPages && pagesThisRun >= opts.maxPages)) {
+        report.errors.push({ message: "time budget reached; the next run continues the import" });
+        report.complete = false;
+        return report;
+      }
+      pagesThisRun++;
       let summaries;
       try {
         summaries = await adapter.searchProducts({ keyword: keyword || undefined, page, pageSize: opts.pageSize ?? 50 });
       } catch (e) {
         report.errors.push({ message: `search failed: ${(e as Error).message}` });
-        break; // this supplier/keyword is unavailable; move on
+        report.complete = false;
+        break; // this supplier/keyword is unavailable; the cursor stays on this page for the next run
       }
-      if (summaries.length === 0) break;
+      if (summaries.length === 0) {
+        if (cursor) await db.discoveryCursor.update({ where: { id: cursor.id }, data: { completedAt: new Date(), passes: { increment: 1 } } });
+        break;
+      }
       for (const s of summaries) {
         report.scanned++;
         try {
@@ -59,6 +128,7 @@ export async function importFromSupplier(
           report.errors.push({ externalId: s.externalId, message: (e as Error).message });
         }
       }
+      if (cursor) await db.discoveryCursor.update({ where: { id: cursor.id }, data: { nextPage: page + 1, scanned: { increment: summaries.length } } });
     }
   }
   return report;
