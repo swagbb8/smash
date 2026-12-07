@@ -109,8 +109,8 @@ for (const vp of VIEWPORTS) {
   await apage.goto(BASE + "/admin/login", { waitUntil: "domcontentloaded" });
   await apage.waitForTimeout(600);
   await apage.fill('input[name="password"]', ADMIN_PASSWORD);
-  await apage.locator('form button').first().click();
-  await apage.waitForURL((u) => !u.pathname.endsWith("/login"), { timeout: 15000 }).catch(() => {});
+  await apage.locator('form:has(input[name="password"]) button').first().click();
+  await apage.waitForURL((u) => !u.pathname.endsWith("/login"), { timeout: 15000 });
   const adminPages = ["/admin", "/admin/comparison", "/admin/connections", "/admin/coupons", "/admin/finance", "/admin/orders", "/admin/products", "/admin/refunds", "/admin/reviews", "/admin/settings", "/admin/suppliers"];
   for (const p of adminPages) await auditPage(apage, p, vp, { noH1: true });
   await actx.close();

@@ -13,7 +13,7 @@ const NAV = [
 export default async function AdminLayout({ children }: { children: React.ReactNode }) {
   // Login page lives under /admin too, so the guard is applied per-page; this layout only renders nav when logged in.
   return (
-    <div className="grid gap-6 md:grid-cols-[200px_1fr]">
+    <div className="admin-ui grid gap-6 md:grid-cols-[200px_1fr]">
       <AdminNav />
       <div className="min-w-0">{children}</div>
     </div>
@@ -27,12 +27,12 @@ async function AdminNav() {
     return null; // redirect handled by requireAdmin in each page; nav hidden on login
   }
   return (
-    <aside className="space-y-1 text-sm">
-      <p className="mb-3 font-extrabold" style={{ color: "var(--brand-primary)" }}>{brand.name} · Owner</p>
+    <aside className="flex items-center gap-1 overflow-x-auto text-sm md:block md:space-y-1">
+      <p className="mr-2 shrink-0 whitespace-nowrap font-extrabold md:mb-3" style={{ color: "var(--brand-primary)" }}>{brand.name} · Owner</p>
       {NAV.map(([href, label]) => (
-        <Link key={href} href={href} className="block rounded px-3 py-2 hover:bg-neutral-100">{label}</Link>
+        <Link key={href} href={href} className="block shrink-0 whitespace-nowrap rounded px-3 py-2 hover:bg-neutral-100">{label}</Link>
       ))}
-      <form action={logoutAction}><button className="mt-4 px-3 text-neutral-500 underline">Sign out</button></form>
+      <form action={logoutAction}><button className="shrink-0 whitespace-nowrap px-3 text-neutral-500 underline md:mt-4">Sign out</button></form>
     </aside>
   );
 }
