@@ -6,7 +6,7 @@ import { enqueueEmail } from "../email/outbox";
 import { MAX_ATTEMPTS, requeueDead, runEmailDelivery, scrubExpiredSensitive, SCRUBBED } from "../email/delivery";
 import { renderSample } from "../email/render";
 import { TEMPLATE_NAMES } from "../email/templates";
-import { saveEmailSettings } from "../email/settings";
+import { envEmailConfig, getEmailConfig, getEmailCredentials, saveEmailSettings } from "../email/settings";
 import { isSuppressed, suppress, unsubscribeToken, verifyUnsubscribeToken } from "../email/suppression";
 import { ResendProvider } from "../email/providers/resend";
 import { PostmarkProvider } from "../email/providers/postmark";
@@ -25,7 +25,8 @@ import { transitionOrder } from "../payments/order-state";
 import { contrast, readableOn } from "../email/html";
 
 const db = new PrismaClient({ datasources: { db: { url: process.env.TEST_DATABASE_URL } } });
-const NOW = new Date("2026-12-07T12:00:00Z");
+// A minute ahead of the real clock, so messages queued "now" are due when the job runs at NOW.
+const NOW = new Date(Date.now() + 60_000);
 
 beforeAll(async () => { await db.$connect(); });
 afterAll(async () => { await db.$disconnect(); });
@@ -210,6 +211,38 @@ describe("live-send safety", () => {
   it("without an injected fetch, real providers are refused under test", async () => {
     await enableResend(fetchReturning(200, {}));
     expect((await chooseProvider(db)).provider.name).toBe("dev-outbox");
+  });
+});
+
+describe("setup-wizard settings (EMAIL_PROVIDER / EMAIL_API_KEY / EMAIL_FROM)", () => {
+  const keep = { ...process.env };
+  const setEnv = (v: Record<string, string>) => Object.assign(process.env, v);
+  const clear = () => { for (const k of ["EMAIL_PROVIDER", "EMAIL_API_KEY", "EMAIL_FROM"]) { if (keep[k] === undefined) delete process.env[k]; else process.env[k] = keep[k]; } };
+  it("parses the wizard's values", () => {
+    expect(envEmailConfig({ EMAIL_PROVIDER: "Postmark", EMAIL_API_KEY: " tok ", EMAIL_FROM: "Shop Team <shop@example.com>" })).toEqual({ provider: "postmark", apiKey: "tok", fromEmail: "shop@example.com", fromName: "Shop Team" });
+    expect(envEmailConfig({ EMAIL_PROVIDER: "sendgrid", EMAIL_FROM: "not-an-address" })).toMatchObject({ provider: null, fromEmail: null });
+  });
+  it("fills provider, key and sender when Admin > Email has not chosen, but still needs the owner's live authorisation", async () => {
+    setEnv({ EMAIL_PROVIDER: "resend", EMAIL_API_KEY: "re_env_key", EMAIL_FROM: "shop@example.com" });
+    try {
+      const cfg = await getEmailConfig(db);
+      expect(cfg).toMatchObject({ provider: "resend", hasApiKey: true, keySource: "env", fromEmail: "shop@example.com", liveSendEnabled: false });
+      const f = fetchReturning(200, { id: "x" });
+      expect((await chooseProvider(db, { fetchImpl: f })).provider.name).toBe("dev-outbox");
+      expect((await saveEmailSettings(db, { provider: "resend", fromEmail: "", fromName: "", liveSendEnabled: true })).ok).toBe(true);
+      expect((await chooseProvider(db, { fetchImpl: f })).provider.name).toBe("resend");
+      expect((await getEmailCredentials(db)).apiKey).toBe("re_env_key");
+    } finally { clear(); }
+  });
+  it("an Admin > Email choice wins, and the env key is never sent to a different provider", async () => {
+    setEnv({ EMAIL_PROVIDER: "resend", EMAIL_API_KEY: "re_env_key" });
+    try {
+      await saveEmailSettings(db, { provider: "postmark", fromEmail: "a@b.co", fromName: "", liveSendEnabled: false });
+      const cfg = await getEmailConfig(db);
+      expect(cfg).toMatchObject({ provider: "postmark", hasApiKey: false });
+      expect((await getEmailCredentials(db)).apiKey).toBeUndefined();
+      expect((await saveEmailSettings(db, { provider: "postmark", fromEmail: "a@b.co", fromName: "", liveSendEnabled: true })).ok).toBe(false);
+    } finally { clear(); }
   });
 });
 

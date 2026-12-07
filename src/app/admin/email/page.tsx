@@ -120,7 +120,7 @@ function Settings({ cfg }: { cfg: Awaited<ReturnType<typeof getEmailConfig>> }) 
         <label>From name<input name="fromName" defaultValue={cfg.fromName} className="mt-1 w-full rounded border px-2 py-1" /></label>
         <label>Reply-to (optional)<input name="replyTo" defaultValue={cfg.replyTo ?? ""} className="mt-1 w-full rounded border px-2 py-1" /></label>
         <label>Owner alert address (needs-attention emails and daily digest)<input name="adminAlertEmail" defaultValue={cfg.adminAlertEmail ?? ""} className="mt-1 w-full rounded border px-2 py-1" /></label>
-        <label>API key {cfg.hasApiKey ? "(saved; leave blank to keep)" : "(not saved)"}<input name="apiKey" type="password" autoComplete="off" className="mt-1 w-full rounded border px-2 py-1" /></label>
+        <label>API key {cfg.keySource === "env" ? "(from the setup wizard / EMAIL_API_KEY)" : cfg.hasApiKey ? "(saved; leave blank to keep)" : "(not saved)"}<input name="apiKey" type="password" autoComplete="off" className="mt-1 w-full rounded border px-2 py-1" /></label>
         <label>Webhook secret {cfg.hasWebhookSecret ? "(saved)" : "(not saved)"}<input name="webhookSecret" type="password" autoComplete="off" className="mt-1 w-full rounded border px-2 py-1" /></label>
       </div>
       <label className="flex items-center gap-2"><input type="checkbox" name="liveSendEnabled" defaultChecked={cfg.liveSendEnabled} /> Authorise LIVE sending through the selected provider</label>

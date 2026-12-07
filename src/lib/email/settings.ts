@@ -26,30 +26,66 @@ export async function getEmailSettings(db: PrismaClient) {
   }
 }
 
-export async function getEmailConfig(db: PrismaClient): Promise<EmailConfig> {
-  const s = await getEmailSettings(db);
+/**
+ * Values from the setup wizard (src/lib/ops/stored-config.ts copies them into the environment) or set directly
+ * on the host: EMAIL_PROVIDER (resend | postmark), EMAIL_API_KEY, EMAIL_FROM ("Name <addr>" or a bare address).
+ * Admin > Email values win where they are set; these fill the gaps. They never authorise live sending on their
+ * own: the owner must still tick "Authorise LIVE sending" in Admin > Email.
+ */
+export function envEmailConfig(env: Record<string, string | undefined> = process.env) {
+  const p = (env.EMAIL_PROVIDER ?? "").trim().toLowerCase();
+  const provider = p === "resend" || p === "postmark" ? (p as ProviderName) : null;
+  const raw = (env.EMAIL_FROM ?? "").trim();
+  const m = /^(.*?)\s*<([^<>\s]+)>$/.exec(raw);
+  const fromEmail = m ? m[2] : raw;
+  return {
+    provider,
+    apiKey: (env.EMAIL_API_KEY ?? "").trim() || null,
+    fromEmail: isValidAddress(fromEmail) ? fromEmail : null,
+    fromName: m ? m[1].replace(/^"|"$/g, "").trim() || null : null,
+  };
+}
+
+interface Resolved { provider: ProviderName; apiKey: string | null; webhookSecret: string | null; keySource: "admin" | "env" | null }
+
+/** Effective provider and key: an explicit Admin > Email choice (provider or saved key) wins; otherwise the wizard/env values. */
+function resolve(s: { provider: string; encryptedCredentials: string | null }): Resolved {
   let bundle: Record<string, string> = {};
   if (s.encryptedCredentials) {
     try { bundle = decryptJson(s.encryptedCredentials); } catch { bundle = {}; }
   }
+  const env = envEmailConfig();
+  const saved = (PROVIDER_NAMES as readonly string[]).includes(s.provider) ? (s.provider as ProviderName) : "dev-outbox";
+  const adminChoseProvider = saved !== "dev-outbox" || !!bundle.apiKey;
+  const provider = adminChoseProvider ? saved : env.provider ?? "dev-outbox";
+  let apiKey: string | null = bundle.apiKey ?? null;
+  let keySource: Resolved["keySource"] = apiKey ? "admin" : null;
+  // The env key belongs to the env provider; never send it to a different provider.
+  if (!apiKey && env.apiKey && env.provider === provider) { apiKey = env.apiKey; keySource = "env"; }
+  return { provider, apiKey, webhookSecret: bundle.webhookSecret ?? null, keySource };
+}
+
+export async function getEmailConfig(db: PrismaClient): Promise<EmailConfig & { keySource: "admin" | "env" | null }> {
+  const s = await getEmailSettings(db);
+  const r = resolve(s);
+  const env = envEmailConfig();
   return {
-    provider: (PROVIDER_NAMES as readonly string[]).includes(s.provider) ? (s.provider as ProviderName) : "dev-outbox",
-    fromEmail: s.fromEmail || brand.supportEmail,
-    fromName: s.fromName || brand.name,
+    provider: r.provider,
+    fromEmail: s.fromEmail || env.fromEmail || brand.supportEmail,
+    fromName: s.fromName || env.fromName || brand.name,
     replyTo: s.replyTo,
     adminAlertEmail: s.adminAlertEmail,
     liveSendEnabled: s.liveSendEnabled,
-    hasApiKey: !!bundle.apiKey,
-    hasWebhookSecret: !!bundle.webhookSecret,
+    hasApiKey: !!r.apiKey,
+    hasWebhookSecret: !!r.webhookSecret,
+    keySource: r.keySource,
   };
 }
 
 /** Decrypts the provider credentials. Server-side only; nothing here ever reaches the browser. */
 export async function getEmailCredentials(db: PrismaClient): Promise<{ apiKey?: string; webhookSecret?: string }> {
-  const s = await getEmailSettings(db);
-  if (!s.encryptedCredentials) return {};
-  const b = decryptJson(s.encryptedCredentials);
-  return { apiKey: b.apiKey, webhookSecret: b.webhookSecret };
+  const r = resolve(await getEmailSettings(db));
+  return { apiKey: r.apiKey ?? undefined, webhookSecret: r.webhookSecret ?? undefined };
 }
 
 export interface SaveEmailSettingsInput {
@@ -83,9 +119,10 @@ export async function saveEmailSettings(db: PrismaClient, input: SaveEmailSettin
   if (current.provider !== input.provider && !input.apiKey?.trim()) delete bundle.apiKey;
 
   if (input.liveSendEnabled) {
+    const env = envEmailConfig();
     if (input.provider === "dev-outbox") return { ok: false, error: "Choose Resend or Postmark before authorising live sending" };
-    if (!bundle.apiKey) return { ok: false, error: "Save the provider API key before authorising live sending" };
-    if (!fromEmail) return { ok: false, error: "Set a sender address on a domain you have verified with the provider" };
+    if (!bundle.apiKey && !(env.apiKey && env.provider === input.provider)) return { ok: false, error: "Save the provider API key (here or in the setup wizard) before authorising live sending" };
+    if (!fromEmail && !env.fromEmail) return { ok: false, error: "Set a sender address on a domain you have verified with the provider" };
   }
   const encryptedCredentials = Object.keys(bundle).length ? encryptJson(bundle) : null;
   await db.emailSettings.upsert({
