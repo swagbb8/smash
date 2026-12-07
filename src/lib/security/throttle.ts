@@ -12,6 +12,9 @@ export const THROTTLE_RULES = {
   "signup-ip": { max: 10, windowMs: 60 * 60_000, lockMs: 60 * 60_000 },
   "admin-ip": { max: 5, windowMs: 15 * 60_000, lockMs: 15 * 60_000 },
   "track-ip": { max: 30, windowMs: 15 * 60_000, lockMs: 15 * 60_000 },
+  // Contact form: every submission counts, not only failures.
+  "contact-ip": { max: 5, windowMs: 60 * 60_000, lockMs: 60 * 60_000 },
+  "contact-email": { max: 3, windowMs: 60 * 60_000, lockMs: 60 * 60_000 },
 } as const;
 
 export type ThrottleScope = keyof typeof THROTTLE_RULES;
