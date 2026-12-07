@@ -28,13 +28,13 @@ export async function financeSummary(db: PrismaClient, since?: Date): Promise<Fi
   const unprofitable: string[] = [];
   for (const o of orders) {
     if (o.status === "CANCELLED") continue;
-    gross += o.totalCents;
+    gross += o.totalCents - o.taxCents; // tax collected is not revenue
     refunds += o.refundedCents;
     const sCost = o.supplierOrders.filter((s) => s.status !== "FAILED" && s.status !== "CANCELLED").reduce((s, x) => s + x.costCents, 0);
     const fee = estimatePaymentFeeCents(o.totalCents);
     supplier += sCost;
     fees += fee;
-    const profit = o.totalCents - o.refundedCents - sCost - fee;
+    const profit = o.totalCents - o.taxCents - o.refundedCents - sCost - fee;
     if (o.status !== "REFUNDED" && profit < 0) unprofitable.push(o.id);
     if (["PAID", "SUBMITTED_TO_SUPPLIER", "PARTIALLY_SHIPPED", "ON_HOLD"].includes(o.status)) outstanding++;
   }

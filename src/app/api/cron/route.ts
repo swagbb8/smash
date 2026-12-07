@@ -3,6 +3,8 @@ import { JOB_NAMES, type JobName } from "@/lib/automation/cycle";
 import { runDueJobs, runManagedJob } from "@/lib/automation/scheduler";
 import { newOwnerId } from "@/lib/automation/jobs";
 import { cronAuthorised } from "@/lib/security/cron";
+import { captureError } from "@/lib/ops/errors";
+import { logger } from "@/lib/ops/logger";
 
 export const maxDuration = 300;
 export const dynamic = "force-dynamic";
@@ -25,15 +27,17 @@ async function handle(req: Request) {
   try {
     if (mode === "due") {
       const out = await runDueJobs({ owner, trigger: "cron", budgetMs: 240_000 });
+      logger.info("cron cycle finished", { mode });
       return NextResponse.json({ ok: true, mode, out });
     }
     const jobs = mode === "all" ? JOB_NAMES : JOB_NAMES.filter((j) => j === mode);
     if (jobs.length === 0) return NextResponse.json({ error: "unknown mode" }, { status: 400 });
     const out = [];
     for (const j of jobs as JobName[]) out.push(await runManagedJob(j, { owner, trigger: "cron", discoverBudgetMs: 240_000 / jobs.length, syncBudgetMs: 240_000 / jobs.length }));
+    logger.info("cron cycle finished", { mode, jobs: jobs.length });
     return NextResponse.json({ ok: true, mode, out });
   } catch (e) {
-    console.error("cron cycle failed:", (e as Error).name);
+    await captureError(e, { source: "cron", mode });
     return NextResponse.json({ error: "cycle failed" }, { status: 500 });
   }
 }

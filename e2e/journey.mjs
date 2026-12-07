@@ -72,7 +72,8 @@ try {
   const adminText = await page.locator("body").innerText();
   check("connection center renders for admin", adminText.includes("Supplier connection center"));
   check("connection center lists suppliers", adminText.includes("CJdropshipping") && adminText.includes("Printful"));
-  check("SECRETS_KEY warning shown when unset", adminText.includes("SECRETS_KEY is not set") || adminText.includes("Status:"));
+  // Production now refuses to boot without SECRETS_KEY, so the connection center must show supplier status, not the warning.
+  check("connection center shows status (SECRETS_KEY configured)", adminText.includes("Status:") || /not connected/i.test(adminText));
   await page.screenshot({ path: "/tmp/e2e-connections.png", fullPage: true });
 } catch (e) {
   check("journey completed without exception", false, e.message);

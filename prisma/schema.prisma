@@ -27,6 +27,7 @@ enum OrderStatus {
   REFUNDED
   PARTIALLY_REFUNDED
   FAILED
+  EXPIRED // checkout session expired before payment (distinct from FAILED, a payment that did not complete)
 }
 
 enum SupplierOrderStatus {
@@ -60,6 +61,7 @@ model Supplier {
   listings  SupplierListing[]
   orders    SupplierOrder[]
   reliability SupplierReliability?
+  claims    SupplierClaim[]
 }
 
 model SupplierReliability {
@@ -86,41 +88,41 @@ model SupplierReliability {
 }
 
 model Category {
-  id        String    @id @default(cuid())
-  slug      String    @unique
-  name      String
-  parentId  String?
-  parent    Category? @relation("CategoryTree", fields: [parentId], references: [id])
-  children  Category[] @relation("CategoryTree")
-  products  Product[]
+  id       String     @id @default(cuid())
+  slug     String     @unique
+  name     String
+  parentId String?
+  parent   Category?  @relation("CategoryTree", fields: [parentId], references: [id])
+  children Category[] @relation("CategoryTree")
+  products Product[]
 }
 
 // Canonical sellable product (one per duplicate-cluster)
 model Product {
-  id          String   @id @default(cuid())
-  slug        String   @unique
-  title       String
-  description String   @default("")
-  brand       String?
-  categoryId  String?
-  category    Category? @relation(fields: [categoryId], references: [id])
-  dedupeKey   String   @unique // normalized fingerprint
-  imageUrls   String[] @default([])
-  published   Boolean  @default(false)
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
-  variants    Variant[]
-  listings    SupplierListing[]
-  orderItems  OrderItem[]
-  wishlist    WishlistItem[]
-  reviews     Review[]
-  trendScore  Float    @default(0)
-  discountPercent Int   @default(0)
+  id              String                   @id @default(cuid())
+  slug            String                   @unique
+  title           String
+  description     String                   @default("")
+  brand           String?
+  categoryId      String?
+  category        Category?                @relation(fields: [categoryId], references: [id])
+  dedupeKey       String                   @unique // normalized fingerprint
+  imageUrls       String[]                 @default([])
+  published       Boolean                  @default(false)
+  createdAt       DateTime                 @default(now())
+  updatedAt       DateTime                 @updatedAt
+  variants        Variant[]
+  listings        SupplierListing[]
+  orderItems      OrderItem[]
+  wishlist        WishlistItem[]
+  reviews         Review[]
+  trendScore      Float                    @default(0)
+  discountPercent Int                      @default(0)
   // Generated column (title, brand, description), maintained by Postgres. Defined in migration
   // 20261207100000_fulltext_search. Read and matched only via raw SQL in storefront/search.ts.
   // Known Prisma limit: migrate diff also proposes "ALTER COLUMN searchVector DROP DEFAULT", which Postgres
   // rejects for generated columns. Do not apply it; write future migrations by hand.
-  searchVector Unsupported("tsvector")?
+  searchVector    Unsupported("tsvector")?
 
   @@index([categoryId, published])
   @@index([trendScore])
@@ -128,71 +130,73 @@ model Product {
 }
 
 model Variant {
-  id          String   @id @default(cuid())
-  productId   String
-  product     Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
-  sku         String   @unique // storefront SKU
-  optionLabel String   // e.g. "Black / M"
-  priceCents  Int
-  compareAtCents Int?
-  available   Boolean  @default(true)
-  orderItems  OrderItem[]
-  cartItems   CartItem[]
+  id              String            @id @default(cuid())
+  productId       String
+  product         Product           @relation(fields: [productId], references: [id], onDelete: Cascade)
+  sku             String            @unique // storefront SKU
+  optionLabel     String // e.g. "Black / M"
+  priceCents      Int
+  compareAtCents  Int?
+  available       Boolean           @default(true)
+  weightGrams     Int? // unit weight from the supplier feed; null = unknown (shipping falls back to the flat rate)
+  orderItems      OrderItem[]
+  cartItems       CartItem[]
   listingVariants SupplierVariant[]
-  priceChanges PriceChange[]
-  subscriptions Subscription[]
+  priceChanges    PriceChange[]
+  subscriptions   Subscription[]
 
   @@index([productId])
 }
 
 // One supplier's offer for a canonical product
 model SupplierListing {
-  id             String        @id @default(cuid())
-  supplierId     String
-  supplier       Supplier      @relation(fields: [supplierId], references: [id])
-  productId      String
-  product        Product       @relation(fields: [productId], references: [id], onDelete: Cascade)
-  externalId     String        // supplier's product id
-  status         ListingStatus @default(PENDING)
-  costCents      Int           @default(0) // cheapest verified landed cost
-  shippingCents  Int           @default(0)
+  id              String            @id @default(cuid())
+  supplierId      String
+  supplier        Supplier          @relation(fields: [supplierId], references: [id])
+  productId       String
+  product         Product           @relation(fields: [productId], references: [id], onDelete: Cascade)
+  externalId      String // supplier's product id
+  status          ListingStatus     @default(PENDING)
+  costCents       Int               @default(0) // cheapest verified landed cost
+  shippingCents   Int               @default(0)
   deliveryDaysMin Int?
   deliveryDaysMax Int?
-  lastCheckedAt  DateTime?
-  rawPayload     Json?
-  variants       SupplierVariant[]
+  lastCheckedAt   DateTime?
+  rawPayload      Json?
+  variants        SupplierVariant[]
 
   @@unique([supplierId, externalId])
 }
 
 model SupplierVariant {
-  id              String   @id @default(cuid())
-  listingId       String
-  listing         SupplierListing @relation(fields: [listingId], references: [id], onDelete: Cascade)
-  variantId       String
-  variant         Variant  @relation(fields: [variantId], references: [id], onDelete: Cascade)
+  id                String          @id @default(cuid())
+  listingId         String
+  listing           SupplierListing @relation(fields: [listingId], references: [id], onDelete: Cascade)
+  variantId         String
+  variant           Variant         @relation(fields: [variantId], references: [id], onDelete: Cascade)
   externalVariantId String // supplier vid
-  costCents       Int
-  stock           Int      @default(0)
+  costCents         Int
+  stock             Int             @default(0)
+
   @@unique([listingId, externalVariantId])
 }
 
 model Customer {
-  id           String   @id @default(cuid())
-  email        String   @unique
-  name         String?
-  passwordHash String?  // scrypt, see src/lib/accounts/password.ts
-  createdAt    DateTime @default(now())
-  orders       Order[]
-  sessions     CustomerSession[]
+  id            String            @id @default(cuid())
+  email         String            @unique
+  name          String?
+  passwordHash  String? // scrypt, see src/lib/accounts/password.ts
+  createdAt     DateTime          @default(now())
+  orders        Order[]
+  sessions      CustomerSession[]
   subscriptions Subscription[]
 }
 
 model Coupon {
   id               String    @id @default(cuid())
   code             String    @unique // normalised uppercase
-  type             String    // "PERCENT" | "FIXED"
-  value            Int       // percent (0-100) or cents
+  type             String // "PERCENT" | "FIXED"
+  value            Int // percent (0-100) or cents
   minSubtotalCents Int?
   startsAt         DateTime?
   expiresAt        DateTime?
@@ -217,10 +221,11 @@ model CustomerSession {
 
 model WishlistItem {
   id        String   @id @default(cuid())
-  visitorId String   // anonymous visitor cookie, or a customer id when signed in
+  visitorId String // anonymous visitor cookie, or a customer id when signed in
   productId String
   product   Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
   createdAt DateTime @default(now())
+
   @@unique([visitorId, productId])
 }
 
@@ -237,90 +242,102 @@ model CartItem {
   variantId String
   variant   Variant @relation(fields: [variantId], references: [id], onDelete: Cascade)
   quantity  Int     @default(1)
+
   @@unique([cartId, variantId])
 }
 
 // Reviews are only accepted from verified purchasers (a delivered OrderItem exists).
 model Review {
-  id           String   @id @default(cuid())
-  productId    String
-  product      Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
-  orderItemId  String   @unique
-  rating       Int
-  title        String   @default("")
-  body         String   @default("")
-  authorName   String
-  verified     Boolean  @default(true)
-  published    Boolean  @default(true) // false = hidden by the owner; excluded from every average and list
-  hiddenAt     DateTime? // set when the owner hides the review; cleared when it is shown again
-  createdAt    DateTime @default(now())
+  id          String    @id @default(cuid())
+  productId   String
+  product     Product   @relation(fields: [productId], references: [id], onDelete: Cascade)
+  orderItemId String    @unique
+  rating      Int
+  title       String    @default("")
+  body        String    @default("")
+  authorName  String
+  verified    Boolean   @default(true)
+  published   Boolean   @default(true) // false = hidden by the owner; excluded from every average and list
+  hiddenAt    DateTime? // set when the owner hides the review; cleared when it is shown again
+  createdAt   DateTime  @default(now())
+
   @@index([productId, published])
 }
 
 model Order {
-  id                String      @id @default(cuid())
-  number            String      @unique
-  customerId        String?
-  customer          Customer?   @relation(fields: [customerId], references: [id])
-  email             String
-  status            OrderStatus @default(PENDING_PAYMENT)
-  currency          String      @default("usd")
-  subtotalCents     Int
-  shippingCents     Int         @default(0)
-  taxCents          Int         @default(0)
-  totalCents        Int
-  stripeSessionId   String?     @unique
-  stripePaymentIntent String?   @unique
-  shippingAddress   Json
-  refundedCents     Int         @default(0)
-  couponCode        String?
-  discountCents     Int         @default(0)
-  createdAt         DateTime    @default(now())
-  updatedAt         DateTime    @updatedAt
-  items             OrderItem[]
-  supplierOrders    SupplierOrder[]
-  events            OrderEvent[]
-  profit            OrderProfit?
+  id                   String                @id @default(cuid())
+  number               String                @unique
+  customerId           String?
+  customer             Customer?             @relation(fields: [customerId], references: [id])
+  email                String
+  status               OrderStatus           @default(PENDING_PAYMENT)
+  currency             String                @default("usd")
+  subtotalCents        Int
+  shippingCents        Int                   @default(0)
+  taxCents             Int                   @default(0)
+  totalCents           Int
+  stripeSessionId      String?               @unique
+  stripePaymentIntent  String?               @unique
+  shippingAddress      Json
+  refundedCents        Int                   @default(0)
+  couponCode           String?
+  discountCents        Int                   @default(0)
+  shippingSource       String? // FREE_THRESHOLD | SUPPLIER_FREIGHT | WEIGHT_TIERS | HIGHER_OF | FLAT_FALLBACK
+  shippingWeightG      Int?
+  taxMode              String? // OFF | STRIPE_TAX | TABLE (as configured when the order was placed)
+  taxJurisdiction      String? // e.g. US-IL for TABLE mode
+  taxRateBps           Int?
+  taxStatus            String? // NONE | CALCULATED | NO_NEXUS | UNCONFIGURED | STRIPE_PENDING | STRIPE_CALCULATED
+  createdAt            DateTime              @default(now())
+  updatedAt            DateTime              @updatedAt
+  items                OrderItem[]
+  returns              ReturnRequest[]
+  cancellationRequests CancellationRequest[]
+  supplierClaims       SupplierClaim[]
+  tickets              SupportTicket[]
+  supplierOrders       SupplierOrder[]
+  events               OrderEvent[]
+  profit               OrderProfit?
 
   @@index([status])
 }
 
 model OrderItem {
-  id           String   @id @default(cuid())
-  orderId      String
-  order        Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
-  variantId    String
-  variant      Variant  @relation(fields: [variantId], references: [id])
-  productId    String
-  product      Product  @relation(fields: [productId], references: [id])
-  quantity     Int
-  unitPriceCents Int
-  unitCostCents  Int     @default(0)
+  id                   String  @id @default(cuid())
+  orderId              String
+  order                Order   @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  variantId            String
+  variant              Variant @relation(fields: [variantId], references: [id])
+  productId            String
+  product              Product @relation(fields: [productId], references: [id])
+  quantity             Int
+  unitPriceCents       Int
+  unitCostCents        Int     @default(0)
   supplierOrderItemRef String? // supplier-side line reference
 }
 
 // Idempotent record: one per (order, supplier). Unique key prevents double submission.
 model SupplierOrder {
-  id               String              @id @default(cuid())
-  orderId          String
-  order            Order               @relation(fields: [orderId], references: [id], onDelete: Cascade)
-  supplierId       String
-  supplier         Supplier            @relation(fields: [supplierId], references: [id])
-  idempotencyKey   String              @unique // `${orderId}:${supplierCode}`
-  status           SupplierOrderStatus @default(PENDING)
-  externalOrderId  String?
-  costCents        Int                 @default(0) // total charged by the supplier, freight included
-  shippingCents    Int                 @default(0) // freight portion of costCents
-  trackingNumber   String?
-  carrier          String?
-  lastError        String?
-  attempts         Int                 @default(0) // failed submission attempts so far
-  nextAttemptAt    DateTime?           // earliest time the worker may retry a failed submission
-  flaggedAt        DateTime?           // set once retries are exhausted; the owner must act
-  trackingStatus   String?             // supplier's own tracking status, as returned by getTracking
+  id                String              @id @default(cuid())
+  orderId           String
+  order             Order               @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  supplierId        String
+  supplier          Supplier            @relation(fields: [supplierId], references: [id])
+  idempotencyKey    String              @unique // `${orderId}:${supplierCode}`
+  status            SupplierOrderStatus @default(PENDING)
+  externalOrderId   String?
+  costCents         Int                 @default(0) // total charged by the supplier, freight included
+  shippingCents     Int                 @default(0) // freight portion of costCents
+  trackingNumber    String?
+  carrier           String?
+  lastError         String?
+  attempts          Int                 @default(0) // failed submission attempts so far
+  nextAttemptAt     DateTime? // earliest time the worker may retry a failed submission
+  flaggedAt         DateTime? // set once retries are exhausted; the owner must act
+  trackingStatus    String? // supplier's own tracking status, as returned by getTracking
   trackingCheckedAt DateTime?
-  createdAt        DateTime            @default(now())
-  updatedAt        DateTime            @updatedAt
+  createdAt         DateTime            @default(now())
+  updatedAt         DateTime            @updatedAt
 
   @@unique([orderId, supplierId])
 }
@@ -335,25 +352,31 @@ model OrderEvent {
 }
 
 model Refund {
-  id          String   @id @default(cuid())
-  orderId     String
-  amountCents Int
-  status      String   @default("SUCCEEDED") // PENDING (reserved, Stripe call not confirmed) | SUCCEEDED | FAILED
-  stripeRefundId String? @unique
-  reason      String?
-  error       String?
-  createdAt   DateTime @default(now())
+  id                String    @id @default(cuid())
+  orderId           String
+  amountCents       Int
+  status            String    @default("SUCCEEDED") // PENDING (reserved, Stripe call not confirmed) | SUCCEEDED | FAILED
+  stripeRefundId    String?   @unique
+  reason            String?
+  error             String?
+  source            String    @default("MANUAL") // MANUAL | CANCELLATION | RETURN
+  sourceId          String?
+  reconcileAttempts Int       @default(0)
+  lastReconcileAt   DateTime?
+  createdAt         DateTime  @default(now())
+
+  @@index([status, createdAt])
 }
 
 // Operator-controlled global settings: spending limits, kill switch, live-mode gate
 model ControlSettings {
-  id                   String   @id @default("singleton")
-  liveCheckoutEnabled  Boolean  @default(false)  // must be turned on by owner
-  supplierOrdersEnabled Boolean @default(false) // must be turned on by owner
-  emergencyShutdown    Boolean  @default(false)
-  dailySupplierSpendCapCents  Int @default(0)
-  perOrderSupplierCapCents    Int @default(0)
-  updatedAt            DateTime @updatedAt
+  id                         String   @id @default("singleton")
+  liveCheckoutEnabled        Boolean  @default(false) // must be turned on by owner
+  supplierOrdersEnabled      Boolean  @default(false) // must be turned on by owner
+  emergencyShutdown          Boolean  @default(false)
+  dailySupplierSpendCapCents Int      @default(0)
+  perOrderSupplierCapCents   Int      @default(0)
+  updatedAt                  DateTime @updatedAt
 }
 
 model AuditLog {
@@ -362,24 +385,26 @@ model AuditLog {
   action    String
   detail    Json?
   createdAt DateTime @default(now())
+
   @@index([createdAt])
 }
 
 // Inbound supplier webhook messages. messageId is unique so redelivered messages are processed once.
 model WebhookEvent {
-  id          String    @id @default(cuid())
-  source      String    // e.g. "cj"
-  messageId   String
-  type        String
-  messageType String?
-  payload     Json
-  status      String    @default("RECEIVED") // RECEIVED | PROCESSING | PROCESSED | IGNORED | FAILED
-  error       String?
-  attempts    Int       @default(0)
+  id            String    @id @default(cuid())
+  source        String // e.g. "cj"
+  messageId     String
+  type          String
+  messageType   String?
+  payload       Json
+  status        String    @default("RECEIVED") // RECEIVED | PROCESSING | PROCESSED | IGNORED | FAILED
+  error         String?
+  attempts      Int       @default(0)
   nextAttemptAt DateTime? // worker retries a FAILED event only once this has passed
-  lockedUntil DateTime? // lease held by the process handling the event; expired leases can be reclaimed
-  receivedAt  DateTime  @default(now())
-  processedAt DateTime?
+  lockedUntil   DateTime? // lease held by the process handling the event; expired leases can be reclaimed
+  receivedAt    DateTime  @default(now())
+  processedAt   DateTime?
+
   @@unique([source, messageId])
 }
 
@@ -446,12 +471,13 @@ model OrderProfit {
   stripeFeeCents          Int? // actual fee, only from a Stripe balance transaction
   stripeBalanceTxnId      String?
   stripeFeeRecordedAt     DateTime?
+  recoveredCents          Int       @default(0) // supplier claim money recovered for this order; reduces its actual cost
 }
 
 // Login and lookup throttling. Keys are SHA-256 digests of normalised emails or client IPs; raw values are never stored.
 model AuthThrottle {
   id          String    @id @default(cuid())
-  scope       String    // customer-email | customer-ip | signup-ip | admin-ip | track-ip
+  scope       String // customer-email | customer-ip | signup-ip | admin-ip | track-ip
   key         String
   failures    Int       @default(0)
   windowStart DateTime  @default(now())
@@ -474,23 +500,23 @@ model AdminSession {
 // Subscribe-and-save. Creating a subscription records consent; it never charges a card.
 // Live charging stays blocked until the owner approves it (see src/lib/subscriptions/charges.ts).
 model Subscription {
-  id                String    @id @default(cuid())
+  id                String            @id @default(cuid())
   customerId        String
-  customer          Customer  @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  customer          Customer          @relation(fields: [customerId], references: [id], onDelete: Cascade)
   variantId         String
-  variant           Variant   @relation(fields: [variantId], references: [id])
-  interval          Int       // 30 | 60 | 90 days
-  status            String    @default("ACTIVE") // ACTIVE | PAUSED | CANCELLED
-  priceCents        Int       // subscriber price per cycle, fixed at sign-up
+  variant           Variant           @relation(fields: [variantId], references: [id])
+  interval          Int // 30 | 60 | 90 days
+  status            String            @default("ACTIVE") // ACTIVE | PAUSED | CANCELLED
+  priceCents        Int // subscriber price per cycle, fixed at sign-up
   nextRunAt         DateTime
-  testMode          Boolean   @default(false) // true: a due cycle creates a PENDING test-mode order record; never charged
-  consentVersion    String    // SUBSCRIPTION_CONSENT_VERSION the customer accepted
-  consentText       String    // exact wording the customer accepted
+  testMode          Boolean           @default(false) // true: a due cycle creates a PENDING test-mode order record; never charged
+  consentVersion    String // SUBSCRIPTION_CONSENT_VERSION the customer accepted
+  consentText       String // exact wording the customer accepted
   consentAcceptedAt DateTime
   pausedAt          DateTime?
   cancelledAt       DateTime?
-  createdAt         DateTime  @default(now())
-  updatedAt         DateTime  @updatedAt
+  createdAt         DateTime          @default(now())
+  updatedAt         DateTime          @updatedAt
   runs              SubscriptionRun[]
 
   @@index([customerId])
@@ -503,11 +529,188 @@ model SubscriptionRun {
   subscriptionId String
   subscription   Subscription @relation(fields: [subscriptionId], references: [id], onDelete: Cascade)
   dueAt          DateTime
-  outcome        String       // RECORDED_NOT_CHARGED | TEST_ORDER_PENDING
-  orderId        String?      // PENDING test-mode renewal order, when one was created
+  outcome        String // RECORDED_NOT_CHARGED | TEST_ORDER_PENDING
+  orderId        String? // PENDING test-mode renewal order, when one was created
   createdAt      DateTime     @default(now())
 
   @@unique([subscriptionId, dueAt])
+}
+
+// ---------- Checkout shipping and tax (owner settings) ----------
+
+// Singleton. taxMode: OFF | STRIPE_TAX | TABLE. shippingStrategy: FLAT | SUPPLIER_FREIGHT | WEIGHT_TIERS | HIGHER_OF.
+model CheckoutSettings {
+  id                String   @id @default("singleton")
+  taxMode           String   @default("OFF")
+  taxShipping       Boolean  @default(false)
+  defaultTaxCode    String? // Stripe product tax code used when a product has none
+  shippingStrategy  String   @default("HIGHER_OF")
+  flatShippingCents Int      @default(599) // fallback when weight or freight data is missing
+  handlingCents     Int      @default(0)
+  freightMarkupBps  Int      @default(0) // added on top of supplier freight; 1000 = 10%
+  weightTiers       Json     @default("[]") // [{ "upToG": 500, "costCents": 399 }, ...] per package
+  updatedAt         DateTime @updatedAt
+}
+
+// Owner rate table for TABLE mode. rateBps 625 = 6.25%. A state with no row has no nexus (no tax collected).
+model TaxRate {
+  id           String   @id @default(cuid())
+  jurisdiction String   @unique // "US-IL"
+  rateBps      Int
+  registered   Boolean  @default(true)
+  label        String   @default("")
+  updatedAt    DateTime @updatedAt
+}
+
+// ---------- Returns, cancellations, claims, support ----------
+
+// Singleton policy for returns, cancellations and pre-shipment refunds.
+model SupportPolicy {
+  id                          String   @id @default("singleton")
+  returnWindowDays            Int      @default(45) // counted from the order date
+  restockingFeeBps            Int      @default(0) // 1000 = 10% of returned goods; 0 = none
+  waiveRestockingWhenOurFault Boolean  @default(true) // damaged, wrong item and defective returns pay no fee
+  returnShippingPaidBy        String   @default("CUSTOMER") // CUSTOMER | STORE
+  returnAddress               String   @default("")
+  returnInstructions          String   @default("")
+  autoCancelBeforeShipment    Boolean  @default(true)
+  allowPreShipPartialRefund   Boolean  @default(false)
+  autoRefundOnSupplierCancel  Boolean  @default(false)
+  updatedAt                   DateTime @updatedAt
+}
+
+// Customer (or supplier-driven) request to cancel before shipment.
+// status: REQUESTED | NEEDS_ATTENTION | COMPLETED | DENIED
+model CancellationRequest {
+  id              String    @id @default(cuid())
+  orderId         String
+  order           Order     @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  source          String    @default("CUSTOMER") // CUSTOMER | OWNER | SUPPLIER
+  status          String    @default("REQUESTED")
+  reason          String    @default("")
+  supplierOutcome String? // CANCELLED | UNSUPPORTED | FAILED | NONE (nothing had been placed)
+  note            String?
+  refundId        String?
+  createdAt       DateTime  @default(now())
+  resolvedAt      DateTime?
+  updatedAt       DateTime  @updatedAt
+
+  @@index([status, createdAt])
+  @@index([orderId])
+}
+
+// Return merchandise authorisation.
+// status: REQUESTED | APPROVED | DENIED | RECEIVED | REFUNDED | REPLACEMENT_SENT | CLOSED
+model ReturnRequest {
+  id                 String          @id @default(cuid())
+  number             String          @unique // RMA-YYYYMMDD-XXXXXX
+  orderId            String
+  order              Order           @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  status             String          @default("REQUESTED")
+  reasonCode         String // DAMAGED | DEFECTIVE | WRONG_ITEM | NOT_AS_DESCRIBED | NO_LONGER_NEEDED | OTHER
+  details            String          @default("")
+  preferred          String          @default("REFUND") // REFUND | REPLACEMENT
+  photoUrls          String[]        @default([]) // customer-supplied https links only; nothing is uploaded or fetched
+  denyReason         String?
+  adminNote          String?
+  labelInstructions  String?
+  restockingFeeCents Int             @default(0)
+  refundCents        Int             @default(0) // the amount actually refunded
+  refundId           String?
+  resolution         String? // REFUND | REPLACEMENT
+  receivedCondition  String?
+  approvedAt         DateTime?
+  receivedAt         DateTime?
+  resolvedAt         DateTime?
+  createdAt          DateTime        @default(now())
+  updatedAt          DateTime        @updatedAt
+  items              ReturnItem[]
+  claims             SupplierClaim[]
+
+  @@index([status, createdAt])
+  @@index([orderId])
+}
+
+model ReturnItem {
+  id          String        @id @default(cuid())
+  returnId    String
+  return      ReturnRequest @relation(fields: [returnId], references: [id], onDelete: Cascade)
+  orderItemId String
+  quantity    Int
+
+  @@index([returnId])
+  @@index([orderItemId])
+}
+
+// A claim against a supplier for a damaged, lost or wrong item.
+// status: OPEN | SUBMITTED | APPROVED | REJECTED | RECOVERED | CLOSED
+model SupplierClaim {
+  id             String                  @id @default(cuid())
+  supplierId     String
+  supplier       Supplier                @relation(fields: [supplierId], references: [id])
+  orderId        String?
+  order          Order?                  @relation(fields: [orderId], references: [id])
+  returnId       String?
+  return         ReturnRequest?          @relation(fields: [returnId], references: [id])
+  type           String // DAMAGED | LOST | WRONG_ITEM | OTHER
+  status         String                  @default("OPEN")
+  claimedCents   Int
+  recoveredCents Int                     @default(0)
+  externalRef    String?
+  note           String                  @default("")
+  openedAt       DateTime                @default(now())
+  resolvedAt     DateTime?
+  updatedAt      DateTime                @updatedAt
+  recoveries     SupplierClaimRecovery[]
+
+  @@index([status])
+  @@index([supplierId])
+  @@index([orderId])
+}
+
+// One row per money-back event. reference is unique, so a repeated bank line or webhook records once.
+model SupplierClaimRecovery {
+  id          String        @id @default(cuid())
+  claimId     String
+  claim       SupplierClaim @relation(fields: [claimId], references: [id], onDelete: Cascade)
+  amountCents Int
+  reference   String?       @unique
+  createdAt   DateTime      @default(now())
+
+  @@index([claimId])
+}
+
+// status: OPEN | PENDING (waiting on customer) | RESOLVED | CLOSED
+model SupportTicket {
+  id            String           @id @default(cuid())
+  number        String           @unique // TCK-YYYYMMDD-XXXXXX
+  email         String
+  name          String           @default("")
+  subject       String
+  status        String           @default("OPEN")
+  assignee      String?
+  orderId       String? // set only when the order number and the email both matched
+  order         Order?           @relation(fields: [orderId], references: [id])
+  createdAt     DateTime         @default(now())
+  updatedAt     DateTime         @updatedAt
+  lastMessageAt DateTime         @default(now())
+  messages      SupportMessage[]
+
+  @@index([status, lastMessageAt])
+}
+
+// direction: INBOUND (customer) | OUTBOUND (reply to the customer) | NOTE (internal)
+model SupportMessage {
+  id        String        @id @default(cuid())
+  ticketId  String
+  ticket    SupportTicket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  direction String
+  author    String        @default("")
+  body      String
+  delivery  String? // OUTBOUND only: QUEUED | NOT_SENT (no mail provider connected yet)
+  createdAt DateTime      @default(now())
+
+  @@index([ticketId, createdAt])
 }
 
 // ---- Automation runtime ----
@@ -654,4 +857,81 @@ model ImportProgress {
   lastPassRatePerMin  Float?
   lastPassCompletedAt DateTime?
   updatedAt           DateTime  @updatedAt
+}
+
+// ---------------------------------------------------------------------------------------------
+// Deployment and operations (feat/deploy). Appended at the end so it merges cleanly.
+// ---------------------------------------------------------------------------------------------
+
+// Encrypted third-party credentials that are not suppliers (Stripe, email). Same AES-256-GCM envelope
+// (SECRETS_KEY) as Supplier.encryptedCredentials; the browser never receives the values back.
+model IntegrationConfig {
+  code                 String    @id // "stripe" | "email"
+  encryptedCredentials String?
+  status               String    @default("NOT_CONFIGURED") // NOT_CONFIGURED | SAVED_UNTESTED | VERIFIED | FAILED
+  mode                 String?   // stripe: "test" | "live"
+  liveConfirmedAt      DateTime? // set only when the owner pasted a live key and ticked the explicit confirmation
+  lastTestAt           DateTime?
+  lastTestMessage      String?
+  updatedAt            DateTime  @updatedAt
+}
+
+// Non-secret answers from the setup wizard (store identity, tax and shipping choices).
+model SetupSetting {
+  key       String   @id
+  value     Json
+  updatedAt DateTime @updatedAt
+}
+
+// The owner's recorded authorisation to launch. Never created by code paths other than the wizard action.
+model BusinessActivation {
+  id             String    @id @default(cuid())
+  authorisedAt   DateTime  @default(now())
+  mode           String    // "test" | "live"
+  liveRequested  Boolean   @default(false)
+  snapshot       Json      // checklist state at the moment of authorisation
+  revokedAt      DateTime?
+
+  @@index([authorisedAt])
+}
+
+// Captured application errors, de-duplicated by fingerprint.
+model ErrorEvent {
+  id          String    @id @default(cuid())
+  fingerprint String    @unique
+  source      String    // "web" | "worker" | "cron" | ...
+  name        String
+  message     String
+  stack       String?
+  context     Json?
+  count       Int       @default(1)
+  firstSeenAt DateTime  @default(now())
+  lastSeenAt  DateTime  @default(now())
+  resolvedAt  DateTime?
+  notifiedAt  DateTime?
+
+  @@index([lastSeenAt])
+  @@index([resolvedAt])
+}
+
+// Liveness beats written by long-running processes (the worker).
+model OpsHeartbeat {
+  name   String   @id
+  beatAt DateTime
+  meta   Json?
+}
+
+// One row per backup or restore-test run, written by scripts/backup.sh and scripts/restore-test.sh.
+model BackupRun {
+  id         String   @id @default(cuid())
+  kind       String   // "backup" | "restore-test"
+  ok         Boolean
+  startedAt  DateTime
+  finishedAt DateTime @default(now())
+  file       String?
+  bytes      BigInt?
+  sha256     String?
+  detail     Json?
+
+  @@index([kind, finishedAt])
 }

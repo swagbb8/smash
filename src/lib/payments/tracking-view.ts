@@ -39,6 +39,10 @@ const CUSTOMER_EVENT_TEXT: Record<string, string> = {
   SUBMITTED: "Sent for fulfilment",
   SHIPPED: "Shipped",
   REFUND: "Refund issued",
+  CANCELLED: "Order cancelled",
+  RETURN_REQUESTED: "Return requested",
+  RETURN_APPROVED: "Return approved",
+  RETURN_RECEIVED: "Return received",
 };
 
 /** Timeline lines a customer may see. Other event types (supplier errors, holds, notes) stay internal. */
@@ -59,5 +63,6 @@ export const ORDER_STATUS_TEXT: Record<string, string> = {
   PARTIALLY_REFUNDED: "partially refunded",
   REFUNDED: "refunded",
   FAILED: "payment not completed",
+  EXPIRED: "checkout expired",
   CANCELLED: "cancelled",
 };

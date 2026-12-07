@@ -19,13 +19,14 @@ async function orderIn(status: OrderStatus, number = `SM-ST-${Math.random().toSt
 
 describe("order state machine (pure)", () => {
   it("has an entry for every OrderStatus", () => {
-    const enumValues = ["PENDING_PAYMENT", "PAID", "SUBMITTED_TO_SUPPLIER", "PARTIALLY_SHIPPED", "SHIPPED", "DELIVERED", "ON_HOLD", "AWAITING_APPROVAL", "CANCELLED", "REFUNDED", "PARTIALLY_REFUNDED", "FAILED"].sort();
+    const enumValues = ["PENDING_PAYMENT", "PAID", "SUBMITTED_TO_SUPPLIER", "PARTIALLY_SHIPPED", "SHIPPED", "DELIVERED", "ON_HOLD", "CANCELLED", "REFUNDED", "PARTIALLY_REFUNDED", "FAILED", "EXPIRED", "AWAITING_APPROVAL"].sort();
     expect([...ALL].sort()).toEqual(enumValues);
   });
 
   it("allows every transition in the specification", () => {
     const allowed: [OrderStatus, OrderStatus][] = [
-      ["PENDING_PAYMENT", "PAID"], ["PENDING_PAYMENT", "FAILED"],
+      ["PENDING_PAYMENT", "PAID"], ["PENDING_PAYMENT", "FAILED"], ["PENDING_PAYMENT", "EXPIRED"],
+      ["PAID", "CANCELLED"], ["ON_HOLD", "CANCELLED"], ["SUBMITTED_TO_SUPPLIER", "CANCELLED"],
       ["PAID", "SUBMITTED_TO_SUPPLIER"], ["PAID", "ON_HOLD"], ["PAID", "PARTIALLY_SHIPPED"], ["PAID", "SHIPPED"], ["PAID", "DELIVERED"],
       ["SHIPPED", "REFUNDED"], ["SHIPPED", "PARTIALLY_REFUNDED"],
       ["PARTIALLY_SHIPPED", "REFUNDED"], ["PARTIALLY_SHIPPED", "PARTIALLY_REFUNDED"],
@@ -37,7 +38,8 @@ describe("order state machine (pure)", () => {
 
   it("refuses illegal transitions, including payment and refund shortcuts", () => {
     const illegal: [OrderStatus, OrderStatus][] = [
-      ["PENDING_PAYMENT", "SHIPPED"], ["PENDING_PAYMENT", "REFUNDED"], ["PENDING_PAYMENT", "DELIVERED"],
+      ["PENDING_PAYMENT", "SHIPPED"], ["PENDING_PAYMENT", "REFUNDED"], ["PENDING_PAYMENT", "DELIVERED"], ["PENDING_PAYMENT", "CANCELLED"],
+      ["SHIPPED", "CANCELLED"], ["DELIVERED", "CANCELLED"], ["PARTIALLY_SHIPPED", "CANCELLED"], ["PARTIALLY_REFUNDED", "CANCELLED"], ["EXPIRED", "PAID"], ["FAILED", "EXPIRED"],
       ["PAID", "PENDING_PAYMENT"], ["PAID", "FAILED"], ["PAID", "REFUNDED"], ["PAID", "PARTIALLY_REFUNDED"],
       ["SUBMITTED_TO_SUPPLIER", "PAID"], ["SUBMITTED_TO_SUPPLIER", "REFUNDED"],
       ["ON_HOLD", "SHIPPED"], ["ON_HOLD", "REFUNDED"],
@@ -47,16 +49,17 @@ describe("order state machine (pure)", () => {
     for (const [from, to] of illegal) expect(canTransition(from, to), `${from} -> ${to}`).toBe(false);
   });
 
-  it("treats FAILED, REFUNDED and CANCELLED as terminal", () => {
-    for (const terminal of ["FAILED", "REFUNDED", "CANCELLED"] as OrderStatus[]) {
+  it("treats FAILED, EXPIRED, REFUNDED and CANCELLED as terminal", () => {
+    for (const terminal of ["FAILED", "EXPIRED", "REFUNDED", "CANCELLED"] as OrderStatus[]) {
       expect(ORDER_TRANSITIONS[terminal]).toEqual([]);
       for (const to of ALL) expect(canTransition(terminal, to)).toBe(false);
     }
   });
 
-  it("never allows a self transition and never allows entry into CANCELLED", () => {
+  it("never allows a self transition, and CANCELLED is reachable only before anything has shipped", () => {
     for (const s of ALL) expect(canTransition(s, s)).toBe(false);
-    expect(statesThatCanMoveTo("CANCELLED")).toEqual([]);
+    expect([...statesThatCanMoveTo("CANCELLED")].sort()).toEqual(["AWAITING_APPROVAL", "ON_HOLD", "PAID", "SUBMITTED_TO_SUPPLIER"]);
+    expect([...statesThatCanMoveTo("EXPIRED")]).toEqual(["PENDING_PAYMENT"]);
   });
 
   it("only lets shipped states be refunded", () => {

@@ -108,6 +108,8 @@ prisma/schema.prisma         PostgreSQL schema (products, variants, listings, or
 
 ## Deployment (not done)
 
+Full runbook, cost plan, backups and monitoring: `docs/deploy/` (COST_PLAN.md, DEPLOY.md, BACKUPS.md, MONITORING.md). Guided owner setup: `/admin/setup`. Health: `/api/health`, `/api/ready`. Production boot refuses unsafe configuration (live Stripe key without `ALLOW_LIVE_STRIPE=true`, missing `SECRETS_KEY`, weak admin password). The short list below predates that.
+
 Do not deploy until you have reviewed the test-mode flow end to end.
 
 1. Create a hosted PostgreSQL database and set `DATABASE_URL`.
@@ -129,7 +131,9 @@ The app is a standard Next.js app and can be hosted on Netlify, which you use fo
 - Pricing policy is edited in code (`DEFAULT_POLICY`), not in the dashboard yet.
 - Refunds use the Stripe refund API and are not tested against a live Stripe account. Test them with `stripe trigger` once keys are set.
 - Shipping address for supplier orders is taken from Stripe Checkout and is not validated before submission.
-- Tax: no tax calculation. Add Stripe Tax or your own rules before launch.
+- Tax: three modes, chosen in Admin > Shipping & tax: off (default), your own state rate table (no rates are pre-filled), or Stripe Tax (needs Stripe Tax enabled in your Stripe account; untested against live Stripe). Confirm rates and registrations with a tax professional before launch.
+- Shipping: weight tiers and supplier freight replace the flat $5.99 only where weight and freight data exist; shipping weight is stored only for variants imported after this change.
+- Returns, cancellations, supplier claims and the support inbox are in Admin (Returns & cancellations, Supplier claims, Support inbox). Replies are recorded but not emailed until the notifications worker connects `setSupportNotifier`. Refunds remain Stripe test mode only.
 
 
 ## Automation (24/7, no browser or Claude needed)
