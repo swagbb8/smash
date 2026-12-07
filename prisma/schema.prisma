@@ -53,6 +53,9 @@ model Supplier {
   lastImportSummary String?
   lastSyncAt      DateTime?
   availableProductCount Int @default(0)
+  importCursor    String?   // opaque adapter cursor; null = start (or finished)
+  importCursorAt  DateTime?
+  lastTestOk      Boolean?
   listings  SupplierListing[]
   orders    SupplierOrder[]
   reliability SupplierReliability?
@@ -642,4 +645,81 @@ model AuthToken {
   createdAt  DateTime  @default(now())
 
   @@index([customerId, purpose])
+}
+
+// ---------------------------------------------------------------------------------------------
+// Deployment and operations (feat/deploy). Appended at the end so it merges cleanly.
+// ---------------------------------------------------------------------------------------------
+
+// Encrypted third-party credentials that are not suppliers (Stripe, email). Same AES-256-GCM envelope
+// (SECRETS_KEY) as Supplier.encryptedCredentials; the browser never receives the values back.
+model IntegrationConfig {
+  code                 String    @id // "stripe" | "email"
+  encryptedCredentials String?
+  status               String    @default("NOT_CONFIGURED") // NOT_CONFIGURED | SAVED_UNTESTED | VERIFIED | FAILED
+  mode                 String?   // stripe: "test" | "live"
+  liveConfirmedAt      DateTime? // set only when the owner pasted a live key and ticked the explicit confirmation
+  lastTestAt           DateTime?
+  lastTestMessage      String?
+  updatedAt            DateTime  @updatedAt
+}
+
+// Non-secret answers from the setup wizard (store identity, tax and shipping choices).
+model SetupSetting {
+  key       String   @id
+  value     Json
+  updatedAt DateTime @updatedAt
+}
+
+// The owner's recorded authorisation to launch. Never created by code paths other than the wizard action.
+model BusinessActivation {
+  id             String    @id @default(cuid())
+  authorisedAt   DateTime  @default(now())
+  mode           String    // "test" | "live"
+  liveRequested  Boolean   @default(false)
+  snapshot       Json      // checklist state at the moment of authorisation
+  revokedAt      DateTime?
+
+  @@index([authorisedAt])
+}
+
+// Captured application errors, de-duplicated by fingerprint.
+model ErrorEvent {
+  id          String    @id @default(cuid())
+  fingerprint String    @unique
+  source      String    // "web" | "worker" | "cron" | ...
+  name        String
+  message     String
+  stack       String?
+  context     Json?
+  count       Int       @default(1)
+  firstSeenAt DateTime  @default(now())
+  lastSeenAt  DateTime  @default(now())
+  resolvedAt  DateTime?
+  notifiedAt  DateTime?
+
+  @@index([lastSeenAt])
+  @@index([resolvedAt])
+}
+
+// Liveness beats written by long-running processes (the worker).
+model OpsHeartbeat {
+  name   String   @id
+  beatAt DateTime
+  meta   Json?
+}
+
+// One row per backup or restore-test run, written by scripts/backup.sh and scripts/restore-test.sh.
+model BackupRun {
+  id         String   @id @default(cuid())
+  kind       String   // "backup" | "restore-test"
+  ok         Boolean
+  startedAt  DateTime
+  finishedAt DateTime @default(now())
+  file       String?
+  bytes      BigInt?
+  sha256     String?
+  detail     Json?
+
+  @@index([kind, finishedAt])
 }

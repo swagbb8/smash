@@ -95,7 +95,9 @@ prisma/schema.prisma         PostgreSQL schema (products, variants, listings, or
 | --- | --- | --- |
 | **Mock supplier (sandbox)** | Working, for testing only | Full pipeline tested. Never a real supplier. |
 | **CJdropshipping** | Adapter built, **not connected to a live account** | Verified from docs: API-key auth → 180-day tokens, product list/detail, freight calculation, `createOrderV2` (uses `payType=3`, create without charging balance). **Unverified:** the success-code and token-expiry field names (assumed, check on first live call); order tracking; cancellation; webhooks. Tracking and cancel throw until confirmed. |
-| Printful, Spocket, Syncee, Trendsi, AliExpress | **Researched, not built** | Listed in the Suppliers page matrix with what is and isn't verified. None are presented as integrations. |
+| Printful, Printify, BigBuy, Supliful | Adapters built from official docs, **fixtures only, untested against live APIs** | Catalogue (resumable), freight, order (draft/hold/refuse by default), tracking, cancel. Status becomes Verified only after your own Test connection passes. See `docs/suppliers/README.md`. |
+| Generic feed | Working, tested | CSV/JSON/XML with a field-mapping screen. |
+| Spocket, Syncee, Zendrop, Doba, Eprolo, Faire, Trendsi, AliExpress | **Researched, not built** | No public API docs, or the API is private/for brands. None are presented as integrations (`docs/suppliers/research-notes.md`). |
 
 ## Scaling notes (100k → 1M+ listings)
 
@@ -105,6 +107,8 @@ prisma/schema.prisma         PostgreSQL schema (products, variants, listings, or
 - Discovery resumes from a stored cursor and sync rotates oldest-first in batches, so no run needs to cover the whole catalogue.
 
 ## Deployment (not done)
+
+Full runbook, cost plan, backups and monitoring: `docs/deploy/` (COST_PLAN.md, DEPLOY.md, BACKUPS.md, MONITORING.md). Guided owner setup: `/admin/setup`. Health: `/api/health`, `/api/ready`. Production boot refuses unsafe configuration (live Stripe key without `ALLOW_LIVE_STRIPE=true`, missing `SECRETS_KEY`, weak admin password). The short list below predates that.
 
 Do not deploy until you have reviewed the test-mode flow end to end.
 
