@@ -114,3 +114,43 @@ export function builtinCategorySlug(raw: string): string | null {
   for (const n of nodes) if (n.names.some((x) => normaliseCategoryKey(x) === key)) return n.slug;
   return null;
 }
+
+/**
+ * Keyword fallback for supplier category names that are not exact matches (CJ uses names such as
+ * "Women's Jumpsuits" or "Pool Cleaners"). Only non-ingestible departments are guessed: foods, supplements, energy
+ * drinks and pet food always need an exact or owner mapping, so the ingestible compliance checks are never skipped.
+ * The category name is tried first; the product title only when the category gives nothing.
+ */
+const KEYWORD_SLUGS: [RegExp, string][] = [
+  [/\b(women|woman|ladies|lady|girls?|dress(es)?|skirts?|blouses?|bras?|lingerie|jumpsuits?|leggings)\b/, "womens-clothing"],
+  [/\b(men|mens|man|boys?)\b.*\b(cloth|shirt|pants|jacket|wear|suit|hoodie|coat)/, "mens-clothing"],
+  [/\b(shoes?|sneakers?|boots?|sandals?|slippers?|bags?|handbags?|backpacks?|wallets?|hats?|caps?|belts?|scarf|scarves|sunglasses|watch(es)?)\b/, "shoes-accessories"],
+  [/\b(jewel|jewelry|jewellery|necklaces?|rings?|earrings?|bracelets?|pendants?|anklets?)\b/, "jewelry"],
+  [/\b(cloth|clothing|apparel|t ?shirts?|tees?|hoodies?|sweaters?|jackets?|coats?|pajamas?|sleepwear|bathrobes?|swimwear|socks?)\b/, "clothing"],
+  [/\b(phone|mobile|tablet|computer|laptop|pc|electronic|electronics|headphones?|earphones?|earbuds?|speakers?|camera|charger|cables?|usb|gaming|game|console|smart ?watch|audio|video|led tv|projector)\b/, "electronics"],
+  [/\b(car|cars|auto|automotive|vehicle|motorcycle|truck|tire|tyre|dash ?cam)\b/, "automotive"],
+  [/\b(pet|pets|dog|dogs|cat|cats|aquarium|bird|hamster|leash|collar)\b/, "pet-toys-accessories"],
+  [/\b(fitness|gym|yoga|exercise|dumbbells?|kettlebells?|resistance|treadmill|sports? equipment)\b/, "fitness-equipment"],
+  [/\b(kitchen|cookware|bakeware|utensils?|knives|knife|cutlery|tableware|dinnerware|cups?|mugs?|bottles?|lunch)\b/, "kitchen"],
+  [/\b(furniture|sofa|chairs?|tables?|desks?|shel(f|ves)|cabinets?|beds?|bench(es)?|stools?)\b/, "furniture"],
+  [/\b(decor|decoration|candles?|vases?|wall art|curtains?|rugs?|carpets?|lamps?|lighting|lights?|pillows?|cushions?|bedding)\b/, "home-decor"],
+  [/\b(beauty|makeup|cosmetics?|skin ?care|hair|nail|nails|perfume|fragrance|personal care|shaver|razor)\b/, "beauty"],
+  [/\b(toys?|kids|baby|babies|puzzles?|dolls?|plush|lego|blocks|hobby|hobbies|party)\b/, "toys"],
+  [/\b(tools?|hardware|drill|screwdrivers?|wrench|garden|gardening|plumbing|electrical|pool|cleaning machine)\b/, "tools"],
+  [/\b(office|stationery|pens?|notebooks?|paper|school|desk organi[sz]er|printer)\b/, "office"],
+  [/\b(outdoor|outdoors|camping|hiking|fishing|tents?|bbq|grill|patio|picnic)\b/, "outdoors"],
+  [/\b(home|household|storage|bathroom|laundry|cleaning)\b/, "home"],
+];
+
+// Anything that may be eaten or drunk is never guessed (it must pass the ingestible checks through a real mapping).
+const INGESTIBLE_HINT = /\b(food|foods|treats?|snacks?|supplements?|vitamins?|protein|creatine|drinks?|beverages?|energy|coffee|teas?|edible|candy|candies|chocolate|gummies|gummy|capsules?|nutrition|nutritional|dietary|herbal|cbd|kibble|jerky|sauce|spices?|seasoning|grocery|groceries)\b/;
+
+export function keywordCategorySlug(raw: string, title?: string): string | null {
+  if (INGESTIBLE_HINT.test(normaliseCategoryKey(raw)) || INGESTIBLE_HINT.test(normaliseCategoryKey(title ?? ""))) return null;
+  for (const text of [raw, title ?? ""]) {
+    const key = normaliseCategoryKey(text);
+    if (!key) continue;
+    for (const [re, slug] of KEYWORD_SLUGS) if (re.test(key)) return slug;
+  }
+  return null;
+}

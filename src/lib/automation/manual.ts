@@ -27,7 +27,8 @@ export async function runSupplierOperation(
   if (!raw) return `${code}: not configured or disabled`;
   const limited = (a: SupplierAdapter) => withRateBudget(db, a, { perMinute: opts.perMinute, maxWaitMs: opts.maxWaitMs ?? 15_000 });
   const adapter = limited(raw);
-  const deadline = Date.now() + (opts.budgetMs ?? 60_000);
+  // Serverless requests are cut off at ~26-30 s (Netlify), so a button press there does ~18 s of work; the cursor resumes next time.
+  const deadline = Date.now() + (opts.budgetMs ?? (process.env.AWS_LAMBDA_FUNCTION_NAME || process.env.NETLIFY ? 18_000 : 60_000));
   const r = await runLeased(db, `manual-${op}:${code}`, newOwnerId("admin"), async () => {
     if (op === "import") {
       const rep = await importFromSupplier(db, adapter, { keywords: opts.keywords ?? MANUAL_KEYWORDS, pageSize: 50, deadline, resume: true });

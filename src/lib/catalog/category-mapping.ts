@@ -1,7 +1,7 @@
 import type { PrismaClient } from "@prisma/client";
 import { refreshProductCompliance } from "../compliance/evaluate";
 import { seedTaxonomy } from "./seed-taxonomy";
-import { builtinCategorySlug, normaliseCategoryKey, kindForSlug, type IngestibleKind } from "./taxonomy";
+import { keywordCategorySlug, builtinCategorySlug, normaliseCategoryKey, kindForSlug, type IngestibleKind } from "./taxonomy";
 
 export interface ResolvedCategory {
   categoryId: string | null;
@@ -53,6 +53,16 @@ export async function resolveSupplierCategory(
     if (!cat) { await seedTaxonomy(db); cat = await db.category.findUnique({ where: { slug: builtin } }); }
     if (cat) {
       await db.categoryMapping.update({ where: { id: row.id }, data: { categoryId: cat.id, mappedBy: "builtin", mappedAt: new Date() } });
+      return { categoryId: cat.id, slug: cat.slug, kind: await categoryKind(db, cat.id), status: "MAPPED" };
+    }
+  }
+  // Keyword guess for non-ingestible departments, recorded as mappedBy "keyword" so the owner can review or change it.
+  const guess = keywordCategorySlug(label, sampleTitle);
+  if (guess) {
+    let cat = await db.category.findUnique({ where: { slug: guess } });
+    if (!cat) { await seedTaxonomy(db); cat = await db.category.findUnique({ where: { slug: guess } }); }
+    if (cat) {
+      await db.categoryMapping.update({ where: { id: row.id }, data: { categoryId: cat.id, mappedBy: "keyword", mappedAt: new Date() } });
       return { categoryId: cat.id, slug: cat.slug, kind: await categoryKind(db, cat.id), status: "MAPPED" };
     }
   }
