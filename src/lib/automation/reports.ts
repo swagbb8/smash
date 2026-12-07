@@ -1,6 +1,6 @@
 import type { PrismaClient } from "@prisma/client";
 
-const REVENUE_STATUSES = ["PAID", "SUBMITTED_TO_SUPPLIER", "PARTIALLY_SHIPPED", "SHIPPED", "DELIVERED", "ON_HOLD", "PARTIALLY_REFUNDED"] as const;
+const REVENUE_STATUSES = ["PAID", "SUBMITTED_TO_SUPPLIER", "PARTIALLY_SHIPPED", "SHIPPED", "DELIVERED", "ON_HOLD", "AWAITING_APPROVAL", "PARTIALLY_REFUNDED"] as const;
 
 export interface FinanceSummary {
   grossRevenueCents: number;

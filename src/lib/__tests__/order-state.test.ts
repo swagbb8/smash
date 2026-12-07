@@ -19,7 +19,7 @@ async function orderIn(status: OrderStatus, number = `SM-ST-${Math.random().toSt
 
 describe("order state machine (pure)", () => {
   it("has an entry for every OrderStatus", () => {
-    const enumValues = ["PENDING_PAYMENT", "PAID", "SUBMITTED_TO_SUPPLIER", "PARTIALLY_SHIPPED", "SHIPPED", "DELIVERED", "ON_HOLD", "CANCELLED", "REFUNDED", "PARTIALLY_REFUNDED", "FAILED"].sort();
+    const enumValues = ["PENDING_PAYMENT", "PAID", "SUBMITTED_TO_SUPPLIER", "PARTIALLY_SHIPPED", "SHIPPED", "DELIVERED", "ON_HOLD", "AWAITING_APPROVAL", "CANCELLED", "REFUNDED", "PARTIALLY_REFUNDED", "FAILED"].sort();
     expect([...ALL].sort()).toEqual(enumValues);
   });
 

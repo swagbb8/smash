@@ -30,7 +30,13 @@ export const DEFAULT_RESCAN_AFTER_MS = 7 * 24 * 3_600_000;
 export async function importFromSupplier(
   db: PrismaClient,
   adapter: SupplierAdapter,
-  opts: { keywords?: string[]; pagesPerKeyword?: number; pageSize?: number; policy?: PricingPolicy; deadline?: number; resume?: boolean; rescanAfterMs?: number; maxPages?: number } = {},
+  opts: {
+    keywords?: string[]; pagesPerKeyword?: number; pageSize?: number; policy?: PricingPolicy; deadline?: number;
+    // keyword-search walk (automation): resume from DiscoveryCursor rows
+    resume?: boolean; rescanAfterMs?: number; maxPages?: number;
+    // catalogue walk (adapters with listCatalogPage): cursor stored on the supplier row
+    startCursor?: string | null; onCursor?: (next: string | null) => Promise<void>;
+  } = {},
 ): Promise<ImportReport> {
   const policy = opts.policy ?? (await getPricingPolicy(db));
   const report: ImportReport = { supplier: adapter.code, scanned: 0, published: 0, excluded: 0, merged: 0, errors: [] };
@@ -39,6 +45,40 @@ export async function importFromSupplier(
     update: {},
     create: { code: adapter.code, name: adapter.name, enabled: true },
   });
+
+  // Cursor-based walk (adapters that expose listCatalogPage): uncapped, full detail per page, resumable.
+  if (adapter.listCatalogPage && !opts.keywords?.length) {
+    // Callers that pass nothing (the worker cycle) still resume: the cursor lives on the supplier row.
+    let cursor = opts.startCursor !== undefined ? opts.startCursor : supplier.importCursor;
+    // A finished pass (cursor null, stamped recently) is not rescanned until rescanAfterMs has passed.
+    if (opts.resume && opts.startCursor === undefined && cursor === null && supplier.importCursorAt
+      && Date.now() - supplier.importCursorAt.getTime() < (opts.rescanAfterMs ?? DEFAULT_RESCAN_AFTER_MS)) {
+      return report;
+    }
+    let pagesThisRun = 0;
+    const persist = opts.onCursor ?? (async (next: string | null) => { await db.supplier.update({ where: { id: supplier.id }, data: { importCursor: next, importCursorAt: new Date() } }); });
+    for (;;) {
+      if ((opts.deadline && Date.now() > opts.deadline) || (opts.maxPages && pagesThisRun >= opts.maxPages)) {
+        report.errors.push({ message: "time budget reached; the next run continues the import" });
+        return report;
+      }
+      let page;
+      try {
+        page = await adapter.listCatalogPage(cursor, opts.pageSize ?? 50);
+      } catch (e) {
+        report.errors.push({ message: `catalogue page failed: ${(e as Error).message}; the next run resumes from the saved cursor` });
+        return report; // cursor is kept
+      }
+      for (const d of page.items) {
+        report.scanned++;
+        try { await upsertDetail(db, adapter, supplier.id, d, policy, report); } catch (e) { report.errors.push({ externalId: d.externalId, message: (e as Error).message }); }
+      }
+      pagesThisRun++;
+      cursor = page.nextCursor;
+      await persist(cursor);
+      if (cursor === null) return report;
+    }
+  }
 
   const keywords = opts.keywords?.length ? opts.keywords : [""];
   let pagesThisRun = 0;

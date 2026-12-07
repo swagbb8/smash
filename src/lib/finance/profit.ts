@@ -4,7 +4,7 @@ import { routeVariant } from "../automation/fulfillment";
 
 /** Order statuses that represent money taken from a customer. Cancelled, failed and unpaid orders are excluded. */
 export const ACCOUNTED_ORDER_STATUSES: OrderStatus[] = [
-  "PAID", "SUBMITTED_TO_SUPPLIER", "PARTIALLY_SHIPPED", "SHIPPED", "DELIVERED", "ON_HOLD", "REFUNDED",
+  "PAID", "SUBMITTED_TO_SUPPLIER", "PARTIALLY_SHIPPED", "SHIPPED", "DELIVERED", "ON_HOLD", "AWAITING_APPROVAL", "REFUNDED",
 ];
 
 export function paymentFeeEstimateCents(amountCents: number, p: Pick<PricingPolicy, "paymentFeeRate" | "paymentFeeFixedCents">): number {

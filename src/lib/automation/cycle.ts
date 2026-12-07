@@ -12,8 +12,8 @@ import { pruneAutomationData, recoverStaleLeases } from "./jobs";
 import type { SupplierAdapter } from "../supplier/types";
 import { partFailure, runForSupplier } from "./supplier-health";
 
-export type JobName = "discover" | "sync" | "reprice" | "fulfil" | "tracking" | "retry" | "watchdog";
-export const JOB_NAMES: JobName[] = ["discover", "sync", "reprice", "fulfil", "tracking", "retry", "watchdog"];
+import { JOB_NAMES, type JobName } from "./cycle-names";
+export { JOB_NAMES, type JobName };
 
 /**
  * Decides whether a job result means the job failed (and should be retried with backoff) rather than finished.

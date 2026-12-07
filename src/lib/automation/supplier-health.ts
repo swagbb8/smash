@@ -13,7 +13,8 @@ export function partFailure(p: unknown): string | null {
   if (!o || typeof o !== "object" || o.skipped) return null;
   if (o.error) return o.error;
   const errs = (o.errors ?? []).map((e) => (typeof e === "string" ? e : e.message ?? ""));
-  if (o.scanned === 0 && errs.some((m) => m.startsWith("search failed"))) return errs.find((m) => m.startsWith("search failed")) ?? errs[0];
+  const pageFailed = (m: string) => m.startsWith("search failed") || m.startsWith("catalogue page failed");
+  if (o.scanned === 0 && errs.some(pageFailed)) return errs.find(pageFailed) ?? errs[0];
   if (typeof o.checked === "number" && o.checked > 0 && errs.length >= o.checked && !errs.some((m) => m.startsWith("time budget"))) return errs[0];
   return null;
 }
