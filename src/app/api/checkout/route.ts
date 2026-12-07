@@ -10,6 +10,7 @@ import { brand } from "@/config/brand";
 import { currentCustomer } from "@/lib/accounts/session";
 import { CustomerFacingError } from "@/lib/errors";
 import { isSameOrigin } from "@/lib/security/request";
+import { checkoutIdempotencyKey, withIdempotencyRetry } from "@/lib/payments/idempotency";
 
 
 /** Creates a Stripe Checkout Session. Test mode unless the owner has explicitly enabled live checkout. */
@@ -18,7 +19,8 @@ export async function POST(req: Request) {
   try {
     const controls = await getControls();
     assertCheckoutAllowed(controls);
-    const cart = await getCartLines(await visitorId());
+    const vid = await visitorId();
+    const cart = await getCartLines(vid);
     if (cart.length === 0) throw new CustomerFacingError("Your cart is empty");
     const form = await req.formData().catch(() => null);
     const couponCode = typeof form?.get("coupon") === "string" ? String(form.get("coupon")).slice(0, 64) : undefined;
@@ -30,11 +32,14 @@ export async function POST(req: Request) {
       isGuest: !customer,
     });
     const stripe = getStripe({ allowLive: controls.liveCheckoutEnabled });
+    // A double click or a resubmitted form sends the same cart twice. The same idempotency key makes Stripe return
+    // the same session (and coupon) instead of a second one, so the customer can never hold two open checkouts.
+    const key = checkoutIdempotencyKey({ visitorId: vid, customerId: customer?.id ?? null, prepared });
     const discounts = prepared.discountCents > 0
-      ? [{ coupon: (await stripe.coupons.create({ amount_off: prepared.discountCents, currency: brand.currency, duration: "once", name: prepared.couponCode ?? "Discount" })).id }]
+      ? [{ coupon: (await withIdempotencyRetry(() => stripe.coupons.create({ amount_off: prepared.discountCents, currency: brand.currency, duration: "once", name: prepared.couponCode ?? "Discount" }, { idempotencyKey: `coupon-${key}` }))).id }]
       : undefined;
     const site = process.env.NEXT_PUBLIC_SITE_URL ?? "http://localhost:3000";
-    const session = await stripe.checkout.sessions.create({
+    const session = await withIdempotencyRetry(() => stripe.checkout.sessions.create({
       mode: "payment",
       line_items: toStripeLineItems(prepared),
       success_url: `${site}/checkout/success?session_id={CHECKOUT_SESSION_ID}`,
@@ -42,9 +47,15 @@ export async function POST(req: Request) {
       shipping_address_collection: { allowed_countries: ["US"] },
       customer_creation: "if_required",
       discounts,
-      metadata: { brand: brand.name },
-    });
-    await createPendingOrder(db, prepared, "pending@checkout", session.id, customer?.id ?? null);
+      // cart: lets the payment webhook empty the purchased lines from this visitor's cart.
+      metadata: { brand: brand.name, ...(vid ? { cart: vid } : {}) },
+    }, { idempotencyKey: `checkout-${key}` }));
+    try {
+      await createPendingOrder(db, prepared, "pending@checkout", session.id, customer?.id ?? null);
+    } catch (e) {
+      // The same session came back for a repeated submit: its order already exists, so reuse it.
+      if ((e as { code?: string }).code !== "P2002") throw e;
+    }
     return NextResponse.redirect(session.url!, 303);
   } catch (e) {
     if (e instanceof CustomerFacingError) return NextResponse.json({ error: e.message }, { status: 400 });

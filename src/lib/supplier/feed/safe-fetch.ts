@@ -95,6 +95,10 @@ function getOnce(u: URL, headers: Record<string, string>): Promise<{ status: num
       },
     );
     req.on("timeout", () => { req.destroy(new Error("feed request timed out")); });
+    // The socket timeout above only fires on silence. A server that drips a byte at a time is stopped by this
+    // overall deadline instead.
+    const deadline = setTimeout(() => req.destroy(new Error("feed request timed out")), FEED_TIMEOUT_MS);
+    req.on("close", () => clearTimeout(deadline));
     req.on("error", reject);
     req.end();
   });

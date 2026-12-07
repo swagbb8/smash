@@ -36,6 +36,8 @@ interface CJEnvelope<T> {
   success?: boolean;
 }
 
+const CJ_TIMEOUT_MS = 30_000;
+
 export class CJClient {
   private token: TokenState | null = null;
   private lastCallAt = 0;
@@ -68,17 +70,40 @@ export class CJClient {
       const t = await this.ensureToken();
       headers["CJ-Access-Token"] = t.accessToken;
     }
-    const res = await this.fetchImpl(`${this.baseUrl}${path}`, {
-      ...init,
-      headers: { ...headers, ...(init.headers as Record<string, string> | undefined) },
-    });
+    // A hung CJ endpoint must not stall a job forever: each call has a 30 s deadline (headers and body).
+    const ac = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const deadline = new Promise<never>((_, reject) => { timer = setTimeout(() => { ac.abort(); reject(new SupplierError(`CJ did not answer within 30s on ${path}`, "cj", true)); }, CJ_TIMEOUT_MS); });
+    deadline.catch(() => {});
+    let res: Response;
+    let raw: string;
+    try {
+      [res, raw] = await Promise.race([
+        (async () => {
+          const r = await this.fetchImpl(`${this.baseUrl}${path}`, { ...init, signal: ac.signal, headers: { ...headers, ...(init.headers as Record<string, string> | undefined) } });
+          return [r, await r.text()] as [Response, string];
+        })(),
+        deadline,
+      ]);
+    } catch (e) {
+      if (e instanceof SupplierError) throw e;
+      throw new SupplierError(`CJ network error on ${path}`, "cj", true);
+    } finally {
+      clearTimeout(timer);
+    }
     if (res.status === 429) {
       throw new SupplierError("CJ rate limit reached", "cj", true);
     }
     if (!res.ok) {
       throw new SupplierError(`CJ HTTP ${res.status} on ${path}`, "cj", res.status >= 500);
     }
-    const body = (await res.json()) as CJEnvelope<T>;
+    let body: CJEnvelope<T>;
+    try {
+      body = JSON.parse(raw) as CJEnvelope<T>;
+    } catch {
+      throw new SupplierError(`CJ returned a malformed (non-JSON) response on ${path}`, "cj", true);
+    }
+    if (!body || typeof body !== "object") throw new SupplierError(`CJ returned an empty response on ${path}`, "cj", true);
     if (body.result === false || body.code !== 200) {
       throw new SupplierError(`CJ error ${body.code} on ${path}: ${body.message ?? "unknown"}`, "cj", false);
     }

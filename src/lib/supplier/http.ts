@@ -43,6 +43,7 @@ export interface HttpClientOptions {
   maxRetries?: number;                   // retries after the first attempt (default 4)
   baseBackoffMs?: number;                // default 1000
   maxWaitMs?: number;                    // longest single sleep before giving up as retryable (default 60s)
+  timeoutMs?: number;                    // per attempt, covering headers and body (default 30s). A hung supplier never stalls a job.
   sleep?: (ms: number) => Promise<void>;
   now?: () => number;
   random?: () => number;
@@ -138,21 +139,39 @@ export class HttpClient {
     for (let attempt = 0; attempt <= maxRetries; attempt++) {
       await this.waitForBuckets(path);
       let res: Response;
+      let text: string;
+      const timeoutMs = this.o.timeoutMs ?? 30_000;
+      const ac = new AbortController();
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const timedOut = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => { ac.abort(); reject(new Error("timeout")); }, timeoutMs);
+      });
       try {
-        res = await this.fetchImpl(url.toString(), {
-          method,
-          headers: { Accept: "application/json", ...(opts.body !== undefined ? { "Content-Type": "application/json" } : {}), ...this.o.headers(), ...opts.headers },
-          body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
-        });
-      } catch {
-        lastErr = new HttpError("network error contacting the supplier", this.o.supplier, true, 0, undefined, "network");
+        // The race also covers a fetch implementation that ignores the abort signal, and a body that never ends.
+        [res, text] = await Promise.race([
+          (async () => {
+            const r = await this.fetchImpl(url.toString(), {
+              method,
+              headers: { Accept: "application/json", ...(opts.body !== undefined ? { "Content-Type": "application/json" } : {}), ...this.o.headers(), ...opts.headers },
+              body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
+              signal: ac.signal,
+            });
+            return [r, await r.text()] as [Response, string];
+          })(),
+          timedOut,
+        ]);
+      } catch (e) {
+        const isTimeout = ac.signal.aborted || (e as Error).message === "timeout";
+        lastErr = new HttpError(isTimeout ? `supplier did not answer within ${Math.round(timeoutMs / 1000)}s` : "network error contacting the supplier", this.o.supplier, true, 0, undefined, "network");
         // A mutating request that may have reached the supplier is not blindly repeated.
         if (mutating && !opts.idempotent) throw lastErr;
         if (attempt === maxRetries) throw lastErr;
         await this.sleep(this.backoff(attempt));
         continue;
+      } finally {
+        clearTimeout(timer);
+        timedOut.catch(() => {});
       }
-      const text = await res.text();
       let data: unknown = undefined;
       if (text) { try { data = JSON.parse(text); } catch { data = text; } }
       if (res.ok || opts.acceptStatus?.includes(res.status)) return { status: res.status, data: data as T, headers: res.headers };
