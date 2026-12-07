@@ -4,6 +4,9 @@ import { estimateNetProfitCents, guardedRetailCents } from "../commerce/pricing"
 import { dedupeKey, evaluateEligibility } from "../commerce/catalog-rules";
 import { getPricingPolicy, type PricingPolicy } from "../commerce/policy";
 import { RateBudgetError } from "./rate";
+import { getAutomationSettings } from "./limits";
+import { raiseAlert } from "./alerts";
+import { startOfOwnerDay } from "./time";
 
 export { DEFAULT_POLICY, type PricingPolicy } from "../commerce/policy";
 
@@ -18,6 +21,8 @@ export interface ImportReport {
   resumedFrom?: Record<string, number>;
   /** True when every keyword finished its pass (or is waiting out the rescan interval). */
   complete?: boolean;
+  /** Catalogue size, only when the supplier API reports one. */
+  reportedTotal?: number;
 }
 
 /** After a full pass over a supplier's catalogue, discovery waits this long before starting another pass. */
@@ -27,17 +32,71 @@ export const DEFAULT_RESCAN_AFTER_MS = 7 * 24 * 3_600_000;
  * Imports products from one supplier. Errors are caught per product, so one bad item
  * or an unreachable supplier never breaks the rest of the site.
  */
-export async function importFromSupplier(
-  db: PrismaClient,
-  adapter: SupplierAdapter,
-  opts: {
+export interface ImportOptions {
     keywords?: string[]; pagesPerKeyword?: number; pageSize?: number; policy?: PricingPolicy; deadline?: number;
     // keyword-search walk (automation): resume from DiscoveryCursor rows
     resume?: boolean; rescanAfterMs?: number; maxPages?: number;
     // catalogue walk (adapters with listCatalogPage): cursor stored on the supplier row
     startCursor?: string | null; onCursor?: (next: string | null) => Promise<void>;
-  } = {},
-): Promise<ImportReport> {
+}
+
+/** Thrown when the owner's daily new-product limit is used up. The import stops without moving its cursor. */
+export class NewProductLimitError extends Error {
+  constructor(limit: number) {
+    super(`daily new-product limit reached (${limit} per day)`);
+    this.name = "NewProductLimitError";
+  }
+}
+
+interface ImportCtx { newProductsLeft: number | null; limit: number }
+const stopsImport = (e: unknown) => e instanceof RateBudgetError || e instanceof NewProductLimitError;
+
+/**
+ * Imports products from one supplier. Every caller (worker, cron, admin buttons, connection center) goes through
+ * here, so the rules apply everywhere: a suspended supplier is not imported, the owner's daily new-product limit
+ * is enforced (sandbox MOCK suppliers excepted), and progress is recorded for the import ETA.
+ */
+export async function importFromSupplier(db: PrismaClient, adapter: SupplierAdapter, opts: ImportOptions = {}): Promise<ImportReport> {
+  const row = await db.supplier.findUnique({ where: { code: adapter.code }, include: { reliability: true } });
+  if (row?.reliability?.suspendedAt) {
+    return { supplier: adapter.code, scanned: 0, published: 0, excluded: 0, merged: 0, complete: false, errors: [{ message: `supplier suspended (${row.reliability.suspendedReason ?? "low reliability"}); not imported` }] };
+  }
+  let ctx: ImportCtx = { newProductsLeft: null, limit: 0 };
+  if (row?.kind !== "MOCK" && adapter.code !== "mock") {
+    const settings = await getAutomationSettings(db);
+    const createdToday = await db.product.count({ where: { createdAt: { gte: startOfOwnerDay() } } });
+    ctx = { newProductsLeft: Math.max(0, settings.maxNewProductsPerDay - createdToday), limit: settings.maxNewProductsPerDay };
+  }
+  const started = Date.now();
+  const report = await importInner(db, adapter, opts, ctx);
+  if (report.errors.some((e) => e.message.startsWith("daily new-product limit"))) {
+    await raiseAlert(db, { kind: "limit.reached", severity: "warning", dedupeKey: "limit.reached:new-products", subject: "Limit reached: new products per day", message: `Discovery paused for today: ${ctx.limit} new products were imported today (owner limit). It continues tomorrow from the saved cursor, or raise the limit on the Automation page.` });
+  }
+  await recordImportProgress(db, adapter, report, Date.now() - started).catch(() => {});
+  return report;
+}
+
+/** Adds this run's products and time to the supplier's current pass, for the products-per-minute rate and ETA. */
+async function recordImportProgress(db: PrismaClient, adapter: SupplierAdapter, report: ImportReport, ms: number) {
+  const prev = await db.importProgress.findUnique({ where: { supplier: adapter.code } });
+  if (report.scanned === 0 && (prev?.passScanned ?? 0) === 0) return; // nothing read in this pass yet
+  const now = new Date();
+  let total: number | null | undefined = report.reportedTotal;
+  if (total == null && adapter.reportedTotal) total = await adapter.reportedTotal().catch(() => null);
+  const passScanned = (prev?.passScanned ?? 0) + report.scanned;
+  const passActiveMs = (prev?.passActiveMs ?? 0) + ms;
+  const base = { lastRunAt: now, lastRunScanned: report.scanned, lastRunMs: ms, ...(total != null ? { totalReported: total } : {}) };
+  if (report.complete) {
+    const rate = passActiveMs > 0 ? passScanned / (passActiveMs / 60_000) : null;
+    const data = { ...base, passStartedAt: null, passScanned: 0, passActiveMs: 0, lastPassRatePerMin: rate, lastPassCompletedAt: now };
+    await db.importProgress.upsert({ where: { supplier: adapter.code }, update: data, create: { supplier: adapter.code, ...data } });
+  } else {
+    const data = { ...base, passStartedAt: prev?.passStartedAt ?? now, passScanned, passActiveMs };
+    await db.importProgress.upsert({ where: { supplier: adapter.code }, update: data, create: { supplier: adapter.code, ...data } });
+  }
+}
+
+async function importInner(db: PrismaClient, adapter: SupplierAdapter, opts: ImportOptions, ctx: ImportCtx): Promise<ImportReport> {
   const policy = opts.policy ?? (await getPricingPolicy(db));
   const report: ImportReport = { supplier: adapter.code, scanned: 0, published: 0, excluded: 0, merged: 0, errors: [] };
   const supplier = await db.supplier.upsert({
@@ -48,6 +107,7 @@ export async function importFromSupplier(
 
   // Cursor-based walk (adapters that expose listCatalogPage): uncapped, full detail per page, resumable.
   if (adapter.listCatalogPage && !opts.keywords?.length) {
+    report.complete = false;
     // Callers that pass nothing (the worker cycle) still resume: the cursor lives on the supplier row.
     let cursor = opts.startCursor !== undefined ? opts.startCursor : supplier.importCursor;
     // A finished pass (cursor null, stamped recently) is not rescanned until rescanAfterMs has passed.
@@ -69,14 +129,22 @@ export async function importFromSupplier(
         report.errors.push({ message: `catalogue page failed: ${(e as Error).message}; the next run resumes from the saved cursor` });
         return report; // cursor is kept
       }
+      if (page.total != null) report.reportedTotal = page.total;
       for (const d of page.items) {
         report.scanned++;
-        try { await upsertDetail(db, adapter, supplier.id, d, policy, report); } catch (e) { report.errors.push({ externalId: d.externalId, message: (e as Error).message }); }
+        try { await upsertDetail(db, adapter, supplier.id, d, policy, report, ctx); } catch (e) {
+          if (stopsImport(e)) {
+            // Budget or daily limit: stop without saving the cursor, so this page is read again next run.
+            report.errors.push({ message: `${(e as Error).message}; the next run resumes from the saved cursor` });
+            return report;
+          }
+          report.errors.push({ externalId: d.externalId, message: (e as Error).message });
+        }
       }
       pagesThisRun++;
       cursor = page.nextCursor;
       await persist(cursor);
-      if (cursor === null) return report;
+      if (cursor === null) { report.complete = true; return report; }
     }
   }
 
@@ -124,11 +192,11 @@ export async function importFromSupplier(
         try {
           const detail = await adapter.getProduct(s.externalId);
           if (!detail) continue;
-          await upsertDetail(db, adapter, supplier.id, detail, policy, report);
+          await upsertDetail(db, adapter, supplier.id, detail, policy, report, ctx);
         } catch (e) {
-          if (e instanceof RateBudgetError) {
-            // Out of supplier budget: stop without moving the cursor, so this page is read again next run.
-            report.errors.push({ message: `${e.message}; the next run continues from page ${page}` });
+          if (stopsImport(e)) {
+            // Out of supplier budget or over the daily limit: stop without moving the cursor, so this page is read again next run.
+            report.errors.push({ message: `${(e as Error).message}; the next run continues from page ${page}` });
             report.complete = false;
             return report;
           }
@@ -148,6 +216,7 @@ async function upsertDetail(
   d: SupplierProductDetail,
   policy: PricingPolicy,
   report: ImportReport,
+  ctx: ImportCtx = { newProductsLeft: null, limit: 0 },
 ) {
   const inStock = d.variants.filter((v) => v.stock > 0);
   const cheapest = [...(inStock.length ? inStock : d.variants)].sort((a, b) => a.costCents - b.costCents)[0];
@@ -206,6 +275,10 @@ async function upsertDetail(
   // Duplicate detection: an existing canonical product with the same key absorbs this supplier as an extra listing.
   let product = await db.product.findUnique({ where: { dedupeKey: key } });
   if (product) report.merged++;
+  else if (ctx.newProductsLeft !== null) {
+    if (ctx.newProductsLeft <= 0) throw new NewProductLimitError(ctx.limit);
+    ctx.newProductsLeft--;
+  }
 
   const slugBase = slugify(d.title);
   const published = eligibility.eligible;

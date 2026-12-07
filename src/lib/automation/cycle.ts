@@ -9,6 +9,9 @@ import { refreshTrendScores } from "../storefront/trending";
 import { withRateBudget, pruneRateWindows } from "./rate";
 import { detectStuckOrders } from "./stuck";
 import { pruneAutomationData, recoverStaleLeases } from "./jobs";
+import { getAutomationSettings } from "./limits";
+import { scanOrderFailures } from "./order-failures";
+import { scoreSuppliers } from "./reliability";
 import type { SupplierAdapter } from "../supplier/types";
 import { partFailure, runForSupplier } from "./supplier-health";
 
@@ -52,7 +55,10 @@ export async function runJob(job: JobName, opts: { discoverBudgetMs?: number; sy
   let result: unknown;
   if (job === "discover") {
     const deadline = Date.now() + (opts.discoverBudgetMs ?? 20 * 60_000);
-    const imports = await Promise.all([...adapters.values()].map((a) => runForSupplier(db, "discover", a.code, () => importFromSupplier(db, a, { deadline, resume: true }))));
+    const suspended = new Set((await db.supplierReliability.findMany({ where: { suspendedAt: { not: null } }, select: { supplier: { select: { code: true } } } })).map((r) => r.supplier.code));
+    const imports = await Promise.all([...adapters.values()].map((a) => suspended.has(a.code)
+      ? Promise.resolve({ supplier: a.code, skipped: "supplier suspended" })
+      : runForSupplier(db, "discover", a.code, () => importFromSupplier(db, a, { deadline, resume: true }))));
     // Trending follows paid orders, so it refreshes with discovery. It has no scheduler of its own.
     const trending = await isolate("trending", refreshTrendScores(db));
     result = { imports, trending };
@@ -60,11 +66,12 @@ export async function runJob(job: JobName, opts: { discoverBudgetMs?: number; sy
     const deadline = Date.now() + (opts.syncBudgetMs ?? 8 * 60_000);
     result = await Promise.all([...adapters.values()].map((a) => runForSupplier(db, "sync", a.code, () => syncSupplierInventory(db, a, undefined, { deadline }))));
   } else if (job === "reprice") {
-    result = await isolate("reprice", repriceCatalog(db));
+    result = await isolate("reprice", getAutomationSettings(db).then((st) => repriceCatalog(db, { maxChangePct: st.maxPriceChangePct })));
   } else if (job === "fulfil") {
     const paid = await db.order.findMany({ where: { status: { in: ["PAID", "ON_HOLD"] } }, select: { id: true }, take: 50, orderBy: { createdAt: "asc" } });
     const out = [];
     for (const o of paid) out.push({ orderId: o.id, results: await isolate(o.id, submitOrderToSuppliers(db, o.id, adapters, controls)) });
+    await scanOrderFailures(db).catch(() => {});
     result = out;
   } else if (job === "retry") {
     // Failed Stripe webhooks and failed supplier submissions, each only once its backoff time has passed.
@@ -84,7 +91,9 @@ export async function runJob(job: JobName, opts: { discoverBudgetMs?: number; sy
 export async function runWatchdog() {
   const recovered = await recoverStaleLeases(db);
   const stuck = await detectStuckOrders(db);
+  const orderFailures = await scanOrderFailures(db);
+  const reliability = await scoreSuppliers(db);
   const pruned = { ...(await pruneAutomationData(db)), rateWindows: await pruneRateWindows(db) };
-  const result = { recoveredLeases: recovered, stuck: { paidNoSupplierOrder: stuck.paidNoSupplierOrder.length, pendingSupplierOrders: stuck.pendingSupplierOrders.length, unshipped: stuck.unshipped.length, flagged: stuck.flagged.length }, pruned };
+  const result = { recoveredLeases: recovered, orderFailures, reliability, stuck: { paidNoSupplierOrder: stuck.paidNoSupplierOrder.length, pendingSupplierOrders: stuck.pendingSupplierOrders.length, unshipped: stuck.unshipped.length, flagged: stuck.flagged.length }, pruned };
   return { job: "watchdog" as const, result };
 }

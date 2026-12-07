@@ -73,6 +73,8 @@ export interface SupplierTracking {
 export interface CatalogPage {
   items: SupplierProductDetail[];
   nextCursor: string | null;       // null = end of catalogue
+  /** Catalogue size, only if the supplier API reports one. Never estimated. */
+  total?: number | null;
 }
 
 export interface ConnectionProbe { ok: boolean; message: string }
@@ -98,6 +100,8 @@ export interface SupplierAdapter {
   listCatalogPage?(cursor: string | null, pageSize: number): Promise<CatalogPage>;
   /** Optional: one cheap authenticated read-only call that proves the credentials work. Must never create or charge anything. */
   probeConnection?(): Promise<ConnectionProbe>;
+  /** Optional: the catalogue size, only where the supplier API reports one (used for the import ETA). */
+  reportedTotal?(): Promise<number | null>;
 }
 
 export class SupplierError extends Error {
