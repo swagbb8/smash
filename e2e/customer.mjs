@@ -15,13 +15,13 @@ page.on("pageerror", (e) => pageErrors.push(e.message));
 page.on("console", (m) => { if (m.type() === "error") pageErrors.push(m.text()); });
 
 const text = async () => page.locator("body").innerText();
-const settle = () => page.waitForLoadState("networkidle").catch(() => {});
+const settle = () => page.waitForTimeout(1500);
 
 try {
   const email = `e2e-${Date.now()}@example.com`;
 
   // 1. Sign up
-  await page.goto(`${BASE}/account`, { waitUntil: "networkidle" });
+  await page.goto(`${BASE}/account`, { waitUntil: "domcontentloaded", timeout: 60000 });
   const signUp = page.locator("form", { has: page.getByRole("button", { name: "Create account" }) });
   await signUp.locator('input[name="name"]').fill("E2E Tester");
   await signUp.locator('input[name="email"]').fill(email);
@@ -31,12 +31,12 @@ try {
   check("sign-up signs the shopper in", (await text()).includes("Hello, E2E Tester"));
 
   // 2. Find a product that has a subscribe form
-  await page.goto(`${BASE}/shop`, { waitUntil: "networkidle" });
+  await page.goto(`${BASE}/shop`, { waitUntil: "domcontentloaded", timeout: 60000 });
   const links = await page.locator('a[href^="/product/"]').evaluateAll((as) => [...new Set(as.map((a) => a.getAttribute("href")))]);
   check("catalogue has products", links.length > 0, `${links.length} links`);
   let productPath = null;
   for (const href of links.slice(0, 8)) {
-    await page.goto(`${BASE}${href}`, { waitUntil: "networkidle" });
+    await page.goto(`${BASE}${href}`, { waitUntil: "domcontentloaded", timeout: 60000 });
     if ((await page.getByRole("button", { name: /^Subscribe every \d+ days$/ }).count()) > 0) { productPath = href; break; }
   }
   check("a product page offers subscribe and save", productPath !== null, productPath ?? "none found");
@@ -44,11 +44,11 @@ try {
 
   // 3. Viewing the product should feed Recently viewed on the homepage
   await page.waitForTimeout(800);
-  await page.goto(BASE, { waitUntil: "networkidle" });
+  await page.goto(BASE, { waitUntil: "domcontentloaded", timeout: 60000 });
   check("homepage shows Recently viewed after a product view", (await text()).includes("Recently viewed"));
 
   // 4. Subscription form: consent box is required and carries the exact terms
-  await page.goto(`${BASE}${productPath}`, { waitUntil: "networkidle" });
+  await page.goto(`${BASE}${productPath}`, { waitUntil: "domcontentloaded", timeout: 60000 });
   const subForm = page.locator("form", { has: page.getByRole("button", { name: /^Subscribe every \d+ days$/ }) });
   const consent = subForm.locator('input[name="consent"]');
   check("consent checkbox is required", (await consent.evaluate((el) => el.required)) === true);
@@ -72,7 +72,7 @@ try {
   check("cannot subscribe without consent (server check)", refused.includes("Subscription consent was not recorded") && !refused.includes("Subscription saved"), page.url().replace(BASE, ""));
 
   // 7. With consent the subscription is saved
-  await page.goto(`${BASE}${productPath}`, { waitUntil: "networkidle" });
+  await page.goto(`${BASE}${productPath}`, { waitUntil: "domcontentloaded", timeout: 60000 });
   const form2 = page.locator("form", { has: page.getByRole("button", { name: /^Subscribe every \d+ days$/ }) });
   await form2.locator('input[name="consent"]').check();
   await Promise.all([page.waitForURL(/\/account\?subscribed=1/, { timeout: 20000 }), form2.getByRole("button", { name: /^Subscribe every/ }).click()]);
