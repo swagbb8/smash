@@ -47,7 +47,7 @@ export default async function ConnectionCenter({ searchParams }: { searchParams:
             {s.departments.length ? <div><dt className="text-neutral-500">Departments</dt><dd>{s.departments.join(", ")}</dd></div> : null}
           </dl>
           {s.ownerSteps.length ? (
-            <details className="text-xs"><summary className="cursor-pointer font-medium">What you need to do</summary>
+            <details className="text-xs"><summary className="flex min-h-11 cursor-pointer items-center font-medium">What you need to do</summary>
               <ol className="ml-5 list-decimal">{s.ownerSteps.map((t) => <li key={t}>{t}</li>)}</ol>
             </details>
           ) : null}

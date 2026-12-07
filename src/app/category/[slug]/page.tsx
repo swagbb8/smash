@@ -77,9 +77,9 @@ export default async function CategoryPage({ params, searchParams }: { params: P
 
       {result.pages > 1 ? (
         <nav className="flex items-center justify-center gap-4 text-sm">
-          {result.page > 1 ? <Link href={qs({ page: String(result.page - 1) })}>← Previous</Link> : null}
+          {result.page > 1 ? <Link className="inline-flex min-h-11 items-center px-2" href={qs({ page: String(result.page - 1) })}>← Previous</Link> : null}
           <span>Page {result.page} of {result.pages}</span>
-          {result.page < result.pages ? <Link href={qs({ page: String(result.page + 1) })}>Next →</Link> : null}
+          {result.page < result.pages ? <Link className="inline-flex min-h-11 items-center px-2" href={qs({ page: String(result.page + 1) })}>Next →</Link> : null}
         </nav>
       ) : null}
     </div>

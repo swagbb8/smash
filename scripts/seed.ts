@@ -13,6 +13,11 @@ async function main() {
   await db.controlSettings.upsert({ where: { id: "singleton" }, update: {}, create: {} });
   // Departments first, so supplier categories map to the real taxonomy. Sandbox compliance items follow the main sandbox catalogue.
   await seedTaxonomy(db);
+  // Reset the sandbox compliance items, so browser tests that clear a hold or map a category can run again.
+  // Only sandbox rows (mock supplier) are touched: products titled "(Sandbox C..)" with no orders, and the mock supplier's
+  // "Miscellaneous" category mapping.
+  await db.product.deleteMany({ where: { title: { contains: "(Sandbox C" }, orderItems: { none: {} }, listings: { every: { supplier: { code: "mock" } } } } });
+  await db.categoryMapping.deleteMany({ where: { supplierCode: "mock", sourceKey: "miscellaneous" } });
   const report = await importFromSupplier(db, new MockSupplier([...mockCatalog(count), ...mockComplianceCatalog()]), {
     keywords: [""], pagesPerKeyword: Math.ceil((count + 15) / 50), pageSize: 50,
   });
