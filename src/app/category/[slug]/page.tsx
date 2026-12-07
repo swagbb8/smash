@@ -39,7 +39,7 @@ export default async function CategoryPage({ params, searchParams }: { params: P
       </nav>
 
       <header className="space-y-3">
-        <h1 className="text-3xl font-extrabold">{category.name}</h1>
+        <h1 className="type-wide text-[2.2rem] md:text-[3rem]">{category.name}</h1>
         {category.blurb ?? category.parent?.blurb ? <p data-testid="department-blurb" className="max-w-2xl text-neutral-700">{category.blurb ?? category.parent?.blurb}</p> : null}
         {category.children.length > 0 ? (
           <ul className="flex flex-wrap gap-2 text-sm">

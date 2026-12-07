@@ -1,13 +1,26 @@
 import { refreshBrand } from "@/lib/ops/brand-runtime";
 import type { Metadata, Viewport } from "next";
 import Link from "next/link";
+import localFont from "next/font/local";
 import "./globals.css";
 import { brand } from "@/config/brand";
 import { STOREFRONT_CATEGORIES } from "@/config/categories";
 import { db } from "@/lib/db";
 import { readVisitorId as visitorId } from "@/lib/visitor";
+import { departmentCovers } from "@/lib/storefront/department-covers";
 import ServiceWorkerRegister from "@/components/ServiceWorkerRegister";
 import StoreChrome from "@/components/StoreChrome";
+
+// Archivo (SIL Open Font License), variable in weight and width. Bundled locally so builds never depend on a font CDN.
+const archivo = localFont({
+  src: [
+    { path: "./fonts/archivo-latin.woff2", weight: "100 900", style: "normal" },
+    { path: "./fonts/archivo-latin-italic.woff2", weight: "100 900", style: "italic" },
+  ],
+  variable: "--font-archivo",
+  display: "swap",
+  declarations: [{ prop: "font-stretch", value: "62% 125%" }],
+});
 
 export async function generateMetadata(): Promise<Metadata> {
   await refreshBrand(db);
@@ -29,7 +42,19 @@ export const viewport: Viewport = {
 
 const POLICY_LINKS = [["/policies/shipping", "Shipping"], ["/policies/returns", "Returns"], ["/policies/privacy", "Privacy"], ["/policies/terms", "Terms"], ["/product-safety", "Product safety"]] as const;
 
-const linkClass = "min-h-11 items-center rounded-md px-2 text-sm font-medium text-neutral-800 hover:text-neutral-900 hover:underline";
+const navLink = "inline-flex min-h-11 items-center rounded-full px-3 text-sm font-semibold text-ink hover:bg-paper";
+const footLink = "inline-flex min-h-11 items-center text-sm text-white/75 hover:text-white";
+
+function Icon({ d }: { d: string }) {
+  return (
+    <svg aria-hidden="true" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d={d} />
+    </svg>
+  );
+}
+const HEART = "M12 20.5s-7.5-4.4-7.5-10.1A4.4 4.4 0 0 1 12 7.6a4.4 4.4 0 0 1 7.5 2.8c0 5.7-7.5 10.1-7.5 10.1Z";
+const PERSON = "M12 12.5a4.2 4.2 0 1 0 0-8.4 4.2 4.2 0 0 0 0 8.4Zm-7.5 8c.7-3.4 3.7-5.6 7.5-5.6s6.8 2.2 7.5 5.6";
+const SEARCH = "M10.8 18.1a7.3 7.3 0 1 0 0-14.6 7.3 7.3 0 0 0 0 14.6Zm5.2-2.1 4.5 4.5";
 
 export default async function RootLayout({ children }: { children: React.ReactNode }) {
   await refreshBrand(db);
@@ -42,56 +67,67 @@ export default async function RootLayout({ children }: { children: React.ReactNo
   } catch {
     // Database unavailable: render the shell without cart count rather than failing the page.
   }
+  // Only departments that have something to sell get a chip; if the count is unavailable, show them all.
+  const covers = await departmentCovers(STOREFRONT_CATEGORIES.map((c) => c.slug)).catch(() => null);
+  const navDepartments = covers && covers.size > 0 ? STOREFRONT_CATEGORIES.filter((c) => (covers.get(c.slug)?.count ?? 0) > 0) : STOREFRONT_CATEGORIES;
   const brandStyle = { ["--brand-primary" as string]: brand.colors.primary, ["--brand-accent" as string]: brand.colors.accent };
   return (
-    <html lang="en">
-      <body style={brandStyle} className="min-h-screen bg-white text-neutral-900 antialiased">
+    <html lang="en" className={archivo.variable}>
+      <body style={brandStyle} className="min-h-screen bg-white font-sans text-ink antialiased">
         <ServiceWorkerRegister />
         <a href="#main" className="sr-only focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-50 focus:rounded-md focus:bg-white focus:px-4 focus:py-3 focus:text-sm focus:font-semibold focus:shadow-lg">
           Skip to content
         </a>
 
         <StoreChrome>
-        <header className="sticky top-0 z-40 border-b border-neutral-200 bg-white/95 backdrop-blur">
-          <div className="mx-auto flex max-w-7xl flex-wrap items-center gap-x-3 gap-y-2 px-4 py-2 md:flex-nowrap md:gap-x-6">
-            <Link href="/" aria-label={`${brand.name} home`} className="order-1 flex min-h-11 shrink-0 items-center rounded-md text-xl font-extrabold tracking-tight md:text-2xl" style={{ color: "var(--brand-primary)" }}>
+        <header className="sticky top-0 z-40 border-b border-line bg-white/90 backdrop-blur-md">
+          <div className="mx-auto flex max-w-7xl flex-wrap items-center gap-x-2 gap-y-2 px-4 pb-2 pt-3 md:flex-nowrap md:gap-x-6 md:py-3">
+            <Link href="/" aria-label={`${brand.name} home`} className="order-1 flex min-h-11 shrink-0 items-center rounded-md pr-1 text-[1.7rem] leading-none text-cobalt md:text-[2rem]">
               {brand.logoUrl ? (
                 // eslint-disable-next-line @next/next/no-img-element
                 <img src={brand.logoUrl} alt={brand.name} className="h-8" />
-              ) : <span>{brand.logoText}</span>}
+              ) : <span className="type-wordmark">{brand.logoText}</span>}
             </Link>
 
-            <nav aria-label="Account and cart" className="order-2 ml-auto flex items-center gap-x-1 md:order-3 md:ml-0">
-              <Link href="/track" className={`${linkClass} hidden lg:flex`}>Track order</Link>
-              <Link href="/wishlist" className={`${linkClass} flex`}>Wishlist</Link>
-              <Link href="/account" className={`${linkClass} flex`}>Account</Link>
-              <Link href="/cart" className="ml-1 inline-flex min-h-11 items-center rounded-full px-4 text-sm font-semibold text-white" style={{ background: "var(--brand-primary)" }}>
-                Cart ({cartCount})
+            <nav aria-label="Account and cart" className="order-2 ml-auto flex items-center gap-x-0.5 md:order-3 md:ml-0">
+              <Link href="/track" className="hidden min-h-11 items-center rounded-full px-3 text-sm font-semibold text-ink hover:bg-paper lg:inline-flex">Track order</Link>
+              <Link href="/wishlist" aria-label="Wishlist" className={`${navLink} w-11 justify-center px-0 lg:w-auto lg:px-3`}>
+                <span className="lg:hidden"><Icon d={HEART}/></span><span className="hidden lg:inline">Wishlist</span>
+              </Link>
+              <Link href="/account" aria-label="Account" className={`${navLink} w-11 justify-center px-0 lg:w-auto lg:px-3`}>
+                <span className="lg:hidden"><Icon d={PERSON}/></span><span className="hidden lg:inline">Account</span>
+              </Link>
+              <Link href="/cart" aria-label={`Cart, ${cartCount} item${cartCount === 1 ? "" : "s"}`} className="ml-1 inline-flex min-h-11 items-center gap-2 rounded-full bg-cobalt pl-4 pr-1.5 text-sm font-bold text-white hover:brightness-110">
+                Cart
+                <span className="inline-flex h-8 min-w-8 items-center justify-center rounded-full bg-volt px-2 text-sm font-extrabold text-ink">{cartCount}</span>
               </Link>
             </nav>
 
             <form action="/shop" role="search" className="order-3 flex w-full md:order-2 md:w-auto md:max-w-2xl md:flex-1">
               <label htmlFor="site-search" className="sr-only">Search products</label>
-              <input
-                id="site-search"
-                name="q"
-                type="search"
-                autoComplete="off"
-                placeholder={`Search ${brand.name} products`}
-                className="h-11 min-w-0 flex-1 rounded-l-full border border-r-0 border-neutral-300 bg-white px-4 text-base placeholder:text-neutral-600 md:text-sm"
-              />
-              <button type="submit" className="h-11 shrink-0 rounded-r-full bg-neutral-900 px-5 text-sm font-semibold text-white hover:bg-neutral-800">
-                Search
-              </button>
+              <div className="flex h-12 w-full items-center rounded-full bg-paper pl-4 pr-1 ring-1 ring-transparent focus-within:bg-white focus-within:ring-2 focus-within:ring-cobalt">
+                <span className="text-ink/60"><Icon d={SEARCH}/></span>
+                <input
+                  id="site-search"
+                  name="q"
+                  type="search"
+                  autoComplete="off"
+                  placeholder="Search for anything"
+                  className="h-full min-w-0 flex-1 bg-transparent px-3 text-base text-ink placeholder:text-ink/60 focus:outline-none md:text-sm"
+                />
+                <button type="submit" className="h-10 shrink-0 rounded-full bg-ink px-5 text-sm font-bold text-white hover:bg-cobalt">
+                  Search
+                </button>
+              </div>
             </form>
           </div>
 
-          <nav aria-label="Categories" className="border-t border-neutral-200">
-            <ul className="mx-auto flex max-w-7xl gap-1 overflow-x-auto px-2">
-              <li className="shrink-0"><Link href="/shop" className={`${linkClass} inline-flex whitespace-nowrap font-semibold`}>All products</Link></li>
-              {STOREFRONT_CATEGORIES.map((c) => (
+          <nav aria-label="Categories">
+            <ul className="scroll-quiet mx-auto flex max-w-7xl gap-2 overflow-x-auto px-4 pb-3">
+              <li className="shrink-0"><Link href="/shop" className="inline-flex min-h-10 items-center whitespace-nowrap rounded-full bg-ink px-4 text-sm font-semibold text-white">All</Link></li>
+              {navDepartments.map((c) => (
                 <li key={c.slug} className="shrink-0">
-                  <Link href={`/shop?category=${c.slug}`} className="inline-flex min-h-11 items-center whitespace-nowrap rounded-md px-3 text-sm text-neutral-700 hover:text-neutral-900 hover:underline">
+                  <Link href={`/shop?category=${c.slug}`} className="inline-flex min-h-10 items-center whitespace-nowrap rounded-full border border-line px-4 text-sm font-medium text-ink hover:border-ink">
                     {c.name}
                   </Link>
                 </li>
@@ -101,30 +137,29 @@ export default async function RootLayout({ children }: { children: React.ReactNo
         </header>
         </StoreChrome>
 
-        <main id="main" className="mx-auto min-h-[70vh] w-full max-w-7xl px-4 py-6 md:py-8">{children}</main>
+        <main id="main" className="mx-auto min-h-[70vh] w-full max-w-7xl px-4 py-5 md:py-8">{children}</main>
 
         <StoreChrome>
-        <footer className="mt-16 border-t border-neutral-200 bg-neutral-50">
-          <div className="mx-auto grid max-w-7xl gap-8 px-4 py-10 text-sm md:grid-cols-3">
+        <footer className="on-dark mt-20 bg-ink text-white">
+          <div className="mx-auto grid max-w-7xl gap-10 px-4 py-12 md:grid-cols-[1.4fr_1fr_1fr]">
             <div>
-              <p className="text-lg font-extrabold" style={{ color: "var(--brand-primary)" }}>{brand.name}</p>
-              <p className="mt-1 text-neutral-700">{brand.tagline}</p>
-              <p className="mt-4 text-neutral-700">Prices in USD. Shipping and returns policies apply.</p>
+              <p className="type-wordmark text-4xl text-white">{brand.name}</p>
+              <p className="mt-3 max-w-xs text-sm text-white/75">{brand.tagline} Prices in US dollars. Shipping and returns policies apply.</p>
             </div>
             <nav aria-label="Help" className="flex flex-col items-start">
-              <p className="mb-1 font-semibold text-neutral-900">Help</p>
-              <Link href="/track" className={`${linkClass} -ml-2 flex`}>Order tracking</Link>
-              <Link href="/contact" className={`${linkClass} -ml-2 flex`}>Contact us</Link>
-              <a href={`mailto:${brand.supportEmail}`} className={`${linkClass} -ml-2 flex`}>{brand.supportEmail}</a>
+              <p className="mb-1 text-sm font-bold text-volt">Help</p>
+              <Link href="/track" className={footLink}>Track an order</Link>
+              <Link href="/contact" className={footLink}>Contact us</Link>
+              <a href={`mailto:${brand.supportEmail}`} className={footLink}>{brand.supportEmail}</a>
             </nav>
             <nav aria-label="Policies" className="flex flex-col items-start">
-              <p className="mb-1 font-semibold text-neutral-900">Policies</p>
+              <p className="mb-1 text-sm font-bold text-volt">Policies</p>
               {POLICY_LINKS.map(([href, label]) => (
-                <Link key={href} href={href} className={`${linkClass} -ml-2 flex`}>{label}</Link>
+                <Link key={href} href={href} className={footLink}>{label}</Link>
               ))}
             </nav>
           </div>
-          <p className="border-t border-neutral-200 px-4 py-4 text-center text-xs text-neutral-700">
+          <p className="border-t border-white/10 px-4 py-5 text-center text-xs text-white/60">
             © {new Date().getFullYear()} {brand.name}. All rights reserved.
           </p>
         </footer>

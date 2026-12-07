@@ -43,7 +43,7 @@ export default async function CartPage({ searchParams }: { searchParams: Promise
 
   return (
     <div className="space-y-6">
-      <h1 className="text-2xl font-bold md:text-3xl">Your cart</h1>
+      <h1 className="type-wide text-[2rem] md:text-[2.6rem]">Your cart</h1>
 
       <div className="grid gap-8 lg:grid-cols-[minmax(0,1fr)_360px]">
         <section aria-labelledby="cart-items-heading" className="min-w-0">

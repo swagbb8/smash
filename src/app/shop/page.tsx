@@ -90,7 +90,7 @@ export default async function ShopPage({ searchParams }: { searchParams: Promise
 
   return (
     <div className="space-y-6">
-      <h1 className="text-2xl font-bold md:text-3xl">{heading}</h1>
+      <h1 className="type-wide text-[2rem] md:text-[2.6rem]">{heading}</h1>
 
       <div className="grid gap-6 md:grid-cols-[240px_minmax(0,1fr)] md:gap-8">
         <FilterDrawer activeCount={activeFilters}>{filterForm}</FilterDrawer>

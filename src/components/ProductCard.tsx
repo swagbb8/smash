@@ -15,21 +15,25 @@ export interface CardProduct {
 
 export function ProductCard({ p }: { p: CardProduct }) {
   const onSale = p.compareAtCents !== null && p.compareAtCents > p.priceCents;
+  const off = onSale ? Math.round((1 - p.priceCents / p.compareAtCents!) * 100) : 0;
   return (
-    <Link href={`/product/${p.slug}`} className="group flex h-full flex-col overflow-hidden rounded-xl border border-neutral-200 bg-white transition hover:border-neutral-400 hover:shadow-md">
-      <div className="relative aspect-square overflow-hidden bg-neutral-100">
-        <ProductImage src={p.image} alt={p.title} className="transition duration-300 group-hover:scale-105" />
+    <Link href={`/product/${p.slug}`} className="group flex h-full flex-col rounded-[20px] p-1 -m-1">
+      <div className="relative aspect-square overflow-hidden rounded-2xl bg-paper">
+        <ProductImage src={p.image} alt={p.title} className="mix-blend-multiply transition duration-500 group-hover:scale-[1.04]" />
+        {onSale && off >= 1 ? (
+          <span className="absolute left-2 top-2 rounded-full bg-volt px-2.5 py-1 text-xs font-extrabold text-ink">{off}% off</span>
+        ) : null}
       </div>
-      <div className="flex flex-1 flex-col gap-1 p-3 sm:p-4">
-        {p.brand ? <span className="text-xs font-medium uppercase tracking-wide text-neutral-600">{p.brand}</span> : null}
-        <h3 className="line-clamp-2 text-sm font-medium leading-snug text-neutral-900">{p.title}</h3>
+      <div className="flex flex-1 flex-col gap-1 px-1 pt-3">
+        {p.brand ? <span className="text-xs text-ink/60">{p.brand}</span> : null}
+        <h3 className="line-clamp-2 text-[0.94rem] font-medium leading-snug text-ink group-hover:underline group-hover:decoration-cobalt group-hover:underline-offset-2">{p.title}</h3>
         {p.rating !== null ? (
-          <span className="text-xs text-neutral-700">★ {p.rating.toFixed(1)} <span className="text-neutral-600">({p.reviewCount})</span></span>
+          <span className="text-xs text-ink/70"><span aria-hidden="true" className="text-cobalt">★</span> {p.rating.toFixed(1)} <span className="text-ink/60">({p.reviewCount})</span></span>
         ) : null}
         <div className="mt-auto flex flex-wrap items-baseline gap-x-2 pt-1">
-          <span className="font-bold text-neutral-900">{money(p.priceCents)}</span>
+          <span className={`text-lg font-extrabold tracking-tight ${onSale ? "text-sale" : "text-ink"}`}>{money(p.priceCents)}</span>
           {onSale ? (
-            <span className="text-xs text-neutral-600 line-through"><span className="sr-only">Was </span>{money(p.compareAtCents!)}</span>
+            <span className="text-sm text-ink/60 line-through"><span className="sr-only">Was </span>{money(p.compareAtCents!)}</span>
           ) : null}
         </div>
       </div>

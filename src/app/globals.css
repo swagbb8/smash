@@ -2,9 +2,38 @@
 
 /* Brand tokens are driven by src/config/brand.ts (overridable via NEXT_PUBLIC_BRAND_* env vars). */
 :root {
-  --brand-primary: #e11d48;
-  --brand-accent: #111827;
+  --brand-primary: #2b36f5;
+  --brand-accent: #15133d;
+  --ink: #15133d;      /* text and footer */
+  --cobalt: #2b36f5;   /* brand, buttons, hero */
+  --volt: #ffdc2e;     /* price-tag highlight: sale badges, cart count */
+  --sale: #d42638;     /* sale prices (4.9:1 on white) */
+  --paper: #f3f4fa;    /* image wells and quiet panels */
+  --line: #e2e4f0;
 }
+
+@theme inline {
+  --font-sans: var(--font-archivo), ui-sans-serif, system-ui, sans-serif;
+  --color-ink: var(--ink);
+  --color-cobalt: var(--cobalt);
+  --color-volt: var(--volt);
+  --color-sale: var(--sale);
+  --color-paper: var(--paper);
+  --color-line: var(--line);
+}
+
+body { color: var(--ink); }
+
+/* Archivo's width axis carries the voice: expanded black for display, normal width for reading. */
+.type-wide { font-stretch: 125%; font-weight: 850; letter-spacing: -0.02em; line-height: 0.95; }
+.type-wordmark { font-stretch: 125%; font-weight: 900; font-style: italic; letter-spacing: -0.04em; }
+
+/* Hero photo pile: the one animated moment. Each photo drops in once on load; reduced motion skips it. */
+@keyframes pile-drop {
+  from { opacity: 0; transform: translateY(-28px) rotate(var(--tilt, 0deg)) scale(1.06); }
+  to { opacity: 1; transform: translateY(0) rotate(var(--tilt, 0deg)) scale(1); }
+}
+.pile-photo { transform: rotate(var(--tilt, 0deg)); animation: pile-drop 520ms cubic-bezier(.2,.9,.25,1.15) both; animation-delay: var(--delay, 0ms); }
 
 /* Inside a layer so Tailwind utilities (h-12, rounded-lg, w-full) can still override it. */
 @layer components {
@@ -26,7 +55,7 @@
   .btn-primary:disabled { opacity: 0.5; cursor: not-allowed; }
 }
 
-/* Visible keyboard focus everywhere. Black outline has high contrast on white and on brand red. */
+/* Visible keyboard focus everywhere. The ink outline has high contrast on white; on cobalt the volt ring shows. */
 :focus-visible {
   outline: 3px solid var(--brand-accent);
   outline-offset: 2px;
@@ -52,3 +81,10 @@ html { scroll-padding-top: 5rem; }
 
 /* Wide owner tables scroll inside their own box instead of widening the page on a phone. */
 .admin-ui table { display: block; max-width: 100%; overflow-x: auto; }
+
+/* On cobalt and ink surfaces the ink focus ring would disappear; use volt there. */
+.on-dark :focus-visible { outline-color: var(--volt); }
+
+/* Department chips and product rows scroll sideways on phones without a visible scrollbar. */
+.scroll-quiet { scrollbar-width: none; }
+.scroll-quiet::-webkit-scrollbar { display: none; }

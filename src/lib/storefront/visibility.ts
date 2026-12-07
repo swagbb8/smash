@@ -16,7 +16,8 @@ export function sellableProductWhere(): Prisma.ProductWhereInput {
   if (!isProductionStore()) return base;
   return {
     ...base,
-    listings: { some: { status: "PUBLISHED", supplier: { kind: { not: "MOCK" } } } },
+    // The sandbox supplier is recognised by kind or by its code: rows created by the importer carry kind API.
+    listings: { some: { status: "PUBLISHED", supplier: { kind: { not: "MOCK" }, code: { not: "mock" } } } },
   };
 }
 
@@ -37,6 +38,6 @@ export function sellableProductSql(alias: "p" = "p"): Prisma.Sql {
   return Prisma.sql`${cleared} AND EXISTS (
     SELECT 1 FROM "SupplierListing" sl
     JOIN "Supplier" ss ON ss."id" = sl."supplierId"
-    WHERE sl."productId" = ${a}."id" AND sl."status" = 'PUBLISHED' AND ss."kind" <> 'MOCK'
+    WHERE sl."productId" = ${a}."id" AND sl."status" = 'PUBLISHED' AND ss."kind" <> 'MOCK' AND ss."code" <> 'mock'
   )`;
 }

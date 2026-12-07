@@ -13,8 +13,8 @@ beforeEach(async () => {
 });
 
 /** One mock-sourced product and one live-sourced product, both published and in stock. */
-async function seed() {
-  const mock = await db.supplier.create({ data: { code: "mock", name: "Sandbox", kind: "MOCK", connectionStatus: "CONNECTED", enabled: true } });
+async function seed(mockKind: "MOCK" | "API" = "MOCK") {
+  const mock = await db.supplier.create({ data: { code: "mock", name: "Sandbox", kind: mockKind, connectionStatus: "CONNECTED", enabled: true } });
   const live = await db.supplier.create({ data: { code: "feedx", name: "Live", kind: "FEED", connectionStatus: "CONNECTED", enabled: true } });
   const cat = await db.category.create({ data: { slug: "gear", name: "Gear" } });
   const mk = async (slug: string, supplierId: string, sku: string) => {
@@ -32,6 +32,14 @@ describe("sandbox products never reach a production customer", () => {
     expect((await queryProducts({})).items.map((i) => i.slug).sort()).toEqual(["live-widget", "sandbox-widget"]);
     process.env.STORE_MODE = "production";
     expect((await queryProducts({})).items.map((i) => i.slug)).toEqual(["live-widget"]);
+  });
+
+  it("also hides them when the sandbox supplier row carries kind API (as the importer creates it)", async () => {
+    await seed("API");
+    process.env.STORE_MODE = "production";
+    expect((await queryProducts({})).items.map((i) => i.slug)).toEqual(["live-widget"]);
+    const { sellableProductWhere } = await import("../storefront/visibility");
+    expect((await db.product.findMany({ where: sellableProductWhere(), select: { slug: true } })).map((r) => r.slug)).toEqual(["live-widget"]);
   });
 
   it("refuses to add a sandbox variant to the cart in production", async () => {
