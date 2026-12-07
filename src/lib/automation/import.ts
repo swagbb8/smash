@@ -34,7 +34,9 @@ export async function importFromSupplier(
 
   // Cursor-based walk (adapters that expose listCatalogPage): uncapped, full detail per page, resumable.
   if (adapter.listCatalogPage && !opts.keywords?.length) {
-    let cursor = opts.startCursor ?? null;
+    // Callers that pass nothing (the worker cycle) still resume: the cursor lives on the supplier row.
+    let cursor = opts.startCursor !== undefined ? opts.startCursor : supplier.importCursor;
+    const persist = opts.onCursor ?? (async (next: string | null) => { await db.supplier.update({ where: { id: supplier.id }, data: { importCursor: next, importCursorAt: new Date() } }); });
     for (;;) {
       if (opts.deadline && Date.now() > opts.deadline) {
         report.errors.push({ message: "time budget reached; the next run continues the import" });
@@ -52,7 +54,7 @@ export async function importFromSupplier(
         try { await upsertDetail(db, adapter, supplier.id, d, policy, report); } catch (e) { report.errors.push({ externalId: d.externalId, message: (e as Error).message }); }
       }
       cursor = page.nextCursor;
-      await opts.onCursor?.(cursor);
+      await persist(cursor);
       if (cursor === null) return report;
     }
   }

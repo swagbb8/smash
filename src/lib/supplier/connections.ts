@@ -194,9 +194,7 @@ export async function runImport(db: PrismaClient, code: string, fetchImpl?: type
   const report = await importFromSupplier(db, adapter, {
     pagesPerKeyword: resumable ? undefined : 1,
     pageSize: 50,
-    startCursor: resumable ? row.importCursor : undefined,
     deadline: resumable ? Date.now() + 10 * 60_000 : undefined,
-    onCursor: async (next) => { await db.supplier.update({ where: { code }, data: { importCursor: next, importCursorAt: new Date() } }); },
   });
   const published = await db.supplierListing.count({ where: { supplierId: row.id, status: "PUBLISHED" } });
   const summary = `scanned ${report.scanned}, published ${report.published}, excluded ${report.excluded}, errors ${report.errors.length}`;

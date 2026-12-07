@@ -32,7 +32,7 @@ describe("shared HTTP client", () => {
   });
   it("maps auth errors without leaking the token", async () => {
     const { fn } = mk([["GET /x", { status: 401, body: { error: { message: "bad token" } } }]]);
-    const e = await client(fn).get("/x").catch((x) => x as HttpError);
+    const e = (await client(fn).get("/x").catch((x) => x)) as HttpError;
     expect(e.kind).toBe("auth");
     expect(e.retryable).toBe(false);
     expect(e.message).not.toContain("SECRET-TOKEN");
