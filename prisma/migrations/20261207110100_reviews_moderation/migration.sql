@@ -1,0 +1,3 @@
+-- AlterTable
+ALTER TABLE "Review" ADD COLUMN     "hiddenAt" TIMESTAMP(3);
+

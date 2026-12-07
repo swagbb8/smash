@@ -1,11 +1,16 @@
 "use server";
 
 import { headers } from "next/headers";
+import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { db } from "@/lib/db";
 import { signUp, signIn } from "@/lib/accounts/service";
-import { startCustomerSession, endCustomerSession } from "@/lib/accounts/session";
+import { startCustomerSession, endCustomerSession, currentCustomer } from "@/lib/accounts/session";
 import { clientIp } from "@/lib/security/request";
+import { createSubscription, changeSubscription } from "@/lib/subscriptions/service";
+import { isProductSlug } from "@/lib/storefront/recent";
+import { stripeMode } from "@/lib/payments/stripe";
+import type { SubStatus } from "@/lib/subscriptions/logic";
 
 export async function signUpAction(formData: FormData) {
   const r = await signUp(db, {
@@ -28,4 +33,43 @@ export async function signInAction(formData: FormData) {
 export async function signOutAction() {
   await endCustomerSession(db);
   redirect("/account");
+}
+
+/**
+ * Creates a subscription from the product page. The consent checkbox must be ticked; the server
+ * re-checks it and records the wording and version it generated itself.
+ */
+export async function subscribeAction(formData: FormData) {
+  const slug = String(formData.get("slug") ?? "");
+  const productPath = isProductSlug(slug) ? `/product/${slug}` : "/shop";
+  const customer = await currentCustomer(db);
+  if (!customer) redirect(`/account?error=${encodeURIComponent("Sign in to subscribe")}`);
+  const r = await createSubscription(db, {
+    customerId: customer.id,
+    customerEmail: customer.email,
+    variantId: String(formData.get("variantId") ?? ""),
+    interval: Number(formData.get("interval")),
+    consentAccepted: formData.get("consent") === "on",
+    testMode: stripeMode() !== "live",
+  });
+  if (!r.ok) redirect(`${productPath}?subError=${encodeURIComponent(r.error)}`);
+  redirect("/account?subscribed=1");
+}
+
+/**
+ * Pause, resume or cancel. Only this subscription row changes: the session cookie is untouched,
+ * so cancelling never signs the customer out.
+ */
+export async function changeSubscriptionAction(formData: FormData) {
+  const customer = await currentCustomer(db);
+  if (!customer) redirect("/account");
+  const next = String(formData.get("next") ?? "");
+  if (next !== "ACTIVE" && next !== "PAUSED" && next !== "CANCELLED") redirect("/account?subError=Unknown%20action");
+  const r = await changeSubscription(db, {
+    customerId: customer.id,
+    subscriptionId: String(formData.get("subscriptionId") ?? ""),
+    next: next as SubStatus,
+  });
+  revalidatePath("/account");
+  if (!r.ok) redirect(`/account?subError=${encodeURIComponent(r.error)}`);
 }

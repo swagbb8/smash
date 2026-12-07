@@ -1,6 +1,9 @@
 import Link from "next/link";
 import { brand } from "@/config/brand";
 import { queryProducts } from "@/lib/storefront/search";
+import { readRecentSlugs } from "@/lib/storefront/recent-server";
+import { cardsForSlugs } from "@/lib/storefront/recommendations";
+import { db } from "@/lib/db";
 import { ProductCard } from "@/components/ProductCard";
 
 
@@ -11,9 +14,11 @@ const TILES = [
 ];
 
 export default async function HomePage() {
-  const [trending, deals] = await Promise.all([
+  const recentSlugs = await readRecentSlugs();
+  const [trending, deals, recent] = await Promise.all([
     queryProducts({ sort: "trending", pageSize: 8 }),
     queryProducts({ sort: "discount", pageSize: 4 }),
+    cardsForSlugs(db, recentSlugs.slice(0, 6)),
   ]);
   return (
     <div className="space-y-12">
@@ -42,6 +47,13 @@ export default async function HomePage() {
           <div className="grid grid-cols-2 gap-4 md:grid-cols-4">{trending.items.map((p) => <ProductCard key={p.id} p={p} />)}</div>
         )}
       </section>
+
+      {recent.length > 0 ? (
+        <section>
+          <h2 className="mb-4 text-xl font-bold">Recently viewed</h2>
+          <div className="grid grid-cols-2 gap-4 md:grid-cols-3 lg:grid-cols-6">{recent.map((p) => <ProductCard key={p.id} p={p} />)}</div>
+        </section>
+      ) : null}
 
       {deals.items.length > 0 ? (
         <section>

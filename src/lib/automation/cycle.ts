@@ -5,6 +5,7 @@ import { syncSupplierInventory } from "./sync";
 import { repriceCatalog } from "./reprice";
 import { submitOrderToSuppliers, retryDueSupplierOrders, syncTracking } from "./fulfillment";
 import { retryStripeEvents } from "../payments/stripe-events";
+import { refreshTrendScores } from "../storefront/trending";
 
 export type JobName = "discover" | "sync" | "reprice" | "fulfil" | "tracking" | "retry";
 export const JOB_NAMES: JobName[] = ["discover", "sync", "reprice", "fulfil", "tracking", "retry"];
@@ -21,7 +22,10 @@ export async function runJob(job: JobName, opts: { discoverBudgetMs?: number } =
   let result: unknown;
   if (job === "discover") {
     const deadline = Date.now() + (opts.discoverBudgetMs ?? 20 * 60_000);
-    result = await Promise.all([...adapters.values()].map((a) => isolate(a.code, importFromSupplier(db, a, { deadline }))));
+    const imports = await Promise.all([...adapters.values()].map((a) => isolate(a.code, importFromSupplier(db, a, { deadline }))));
+    // Trending follows paid orders, so it refreshes with discovery. It has no scheduler of its own.
+    const trending = await isolate("trending", refreshTrendScores(db));
+    result = { imports, trending };
   } else if (job === "sync") {
     result = await Promise.all([...adapters.values()].map((a) => isolate(a.code, syncSupplierInventory(db, a))));
   } else if (job === "reprice") {
