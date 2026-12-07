@@ -103,6 +103,7 @@ async function apply(db: PrismaClient, event: Stripe.Event, deps: StripeEventDep
     if (session.payment_status !== "paid") return { status: "IGNORED", detail: `payment_status ${session.payment_status}` };
     const res = await markOrderPaid(db, session);
     if (!res) return { status: "IGNORED", detail: "no order for this checkout session" };
+    if (res.changed) await emptyPurchasedCartLines(db, session, res.orderId);
     // Re-read so a retry after a failed fulfilment still submits; submission is idempotent per supplier.
     const order = await db.order.findUniqueOrThrow({ where: { id: res.orderId }, select: { status: true } });
     if (order.status === "PAID") await deps.fulfil(res.orderId);
@@ -123,6 +124,21 @@ async function apply(db: PrismaClient, event: Stripe.Event, deps: StripeEventDep
     return { status: "PROCESSED" };
   }
   return { status: "IGNORED", detail: `unhandled event type ${event.type}` };
+}
+
+/**
+ * Removes the purchased lines from the buyer's cart, so a paid cart is not left full (and bought twice).
+ * The cart id travels in the session metadata. Best effort: a failure here never fails the payment.
+ */
+async function emptyPurchasedCartLines(db: PrismaClient, session: Stripe.Checkout.Session, orderId: string) {
+  const cartId = session.metadata?.cart;
+  if (!cartId) return;
+  try {
+    const items = await db.orderItem.findMany({ where: { orderId }, select: { variantId: true } });
+    await db.cartItem.deleteMany({ where: { cartId, variantId: { in: items.map((i) => i.variantId) } } });
+  } catch {
+    // The cart is a convenience; the order is already paid and recorded.
+  }
 }
 
 /** Worker sweep: re-runs FAILED (or lease-expired) Stripe events whose retry time has come. */

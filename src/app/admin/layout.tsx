@@ -34,7 +34,7 @@ export default async function AdminLayout({ children }: { children: React.ReactN
     <Link key={href} href={href} className="flex min-h-11 items-center rounded px-3 hover:bg-neutral-100">{label}</Link>
   ));
   return (
-    <div data-testid="admin-shell" className="-mx-4 -my-6 md:-my-8">
+    <div data-testid="admin-shell" className="admin-ui -mx-4 -my-6 md:-my-8">
       <header data-testid="admin-topbar" className="sticky top-0 z-40 flex flex-wrap items-center gap-2 border-b bg-white px-4 py-2 text-sm">
         <Link href="/admin" className="mr-2 font-extrabold" style={{ color: "var(--brand-primary)" }}>{brand.name} · Owner</Link>
         <span data-testid="store-mode" className={`rounded px-2 py-0.5 text-xs font-bold ${modeClass}`}>{storeMode}</span>

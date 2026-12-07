@@ -36,3 +36,19 @@
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; }
 }
+
+/* Owner dashboard: comfortable tap targets. 32px minimum with a mouse, 44px on touch and small screens (WCAG 2.5.8 asks for 24px). */
+.admin-ui button, .admin-ui select, .admin-ui input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]), .admin-ui textarea { min-height: 2rem; }
+.admin-ui button { padding-inline: 0.5rem; }
+.admin-ui a[href]:not(.block):not(p a):not(li a) { display: inline-flex; align-items: center; min-height: 2rem; }
+.admin-ui input[type="checkbox"], .admin-ui input[type="radio"] { width: 1.5rem; height: 1.5rem; }
+@media (pointer: coarse), (max-width: 767px) {
+  .admin-ui button, .admin-ui select, .admin-ui input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]), .admin-ui textarea,
+  .admin-ui a[href]:not(.block):not(p a):not(li a) { min-height: 2.75rem; }
+}
+
+/* The sticky header must not cover a control that is scrolled or focused into view (WCAG 2.4.11). */
+html { scroll-padding-top: 5rem; }
+
+/* Wide owner tables scroll inside their own box instead of widening the page on a phone. */
+.admin-ui table { display: block; max-width: 100%; overflow-x: auto; }

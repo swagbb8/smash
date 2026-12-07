@@ -30,9 +30,12 @@ export async function addToCart(cartId: string, variantId: string, quantity = 1)
     update: { quantity: { increment: q } },
     create: { cartId, variantId, quantity: q },
   });
+  // Repeated adds must not push a line past the checkout limit of 20.
+  await db.cartItem.updateMany({ where: { cartId, variantId, quantity: { gt: 20 } }, data: { quantity: 20 } });
 }
 
 export async function setCartQuantity(cartId: string, variantId: string, quantity: number) {
+  if (!Number.isFinite(quantity)) return; // NaN or Infinity from a tampered form: leave the cart unchanged
   if (quantity <= 0) {
     await db.cartItem.deleteMany({ where: { cartId, variantId } });
     return;

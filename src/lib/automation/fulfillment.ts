@@ -1,4 +1,4 @@
-import type { OrderStatus, PrismaClient } from "@prisma/client";
+import { Prisma, type OrderStatus, type PrismaClient } from "@prisma/client";
 import { queueDelivered, queueShipped } from "../email/events";
 import { raiseOwnerAlert } from "../email/owner-alerts";
 import type { SupplierAdapter } from "../supplier/types";
@@ -68,6 +68,23 @@ export interface SubmitOptions {
   now?: Date;
   /** Owner-initiated resubmission: ignores backoff and clears a flag on a failed row. */
   manual?: boolean;
+}
+
+class StockRaceLost extends Error {
+  constructor(public readonly sku: string) { super(`stock for ${sku} was taken by another order`); }
+}
+
+/**
+ * After a reservation, a variant with no in-stock published supplier left is taken off sale at once, instead of
+ * selling units that do not exist until the next sync.
+ */
+async function markSoldOutVariants(db: PrismaClient, variantIds: string[]) {
+  if (variantIds.length === 0) return;
+  await db.$executeRaw`
+    UPDATE "Variant" v SET "available" = false
+    WHERE v."id" IN (${Prisma.join(variantIds)}) AND v."available" = true AND NOT EXISTS (
+      SELECT 1 FROM "SupplierVariant" sv JOIN "SupplierListing" sl ON sl."id" = sv."listingId"
+      WHERE sv."variantId" = v."id" AND sv."stock" > 0 AND sl."status" = 'PUBLISHED')`;
 }
 
 /** Writes an event unless the same event (type and message) is already on the order. Keeps repeated sweeps quiet. */
@@ -208,11 +225,33 @@ export async function submitOrderToSuppliers(
     let so: { id: string; attempts: number };
     if (!existing) {
       try {
-        so = await db.supplierOrder.create({
-          data: { orderId, supplierId: g.supplierId, idempotencyKey, status: "PENDING", costCents: g.cost, shippingCents: g.freight },
-          select: { id: true, attempts: true },
+        // The claim and the stock reservation commit together. Two paid orders racing for a supplier's last unit
+        // cannot both reserve it: the conditional decrement succeeds for one and matches nothing for the other.
+        so = await db.$transaction(async (tx) => {
+          const row = await tx.supplierOrder.create({
+            data: { orderId, supplierId: g.supplierId, idempotencyKey, status: "PENDING", costCents: g.cost, shippingCents: g.freight },
+            select: { id: true, attempts: true },
+          });
+          for (const l of g.lines) {
+            const n = await tx.$executeRaw`
+              UPDATE "SupplierVariant" SET "stock" = "stock" - ${l.item.quantity}
+              WHERE "variantId" = ${l.item.variantId} AND "externalVariantId" = ${l.externalVariantId} AND "stock" >= ${l.item.quantity}
+                AND "listingId" IN (SELECT "id" FROM "SupplierListing" WHERE "supplierId" = ${g.supplierId})`;
+            if (n !== 1) throw new StockRaceLost(l.item.variant.sku);
+          }
+          return row;
         });
+        await markSoldOutVariants(db, g.lines.map((l) => l.item.variantId));
       } catch (e) {
+        if (e instanceof StockRaceLost) {
+          // Another order took the last unit between routing and reservation. Hold this order for restock.
+          const msg = `no in-stock supplier for ${e.sku} (last unit taken by another order)`;
+          const cur = await db.order.findUniqueOrThrow({ where: { id: orderId }, select: { status: true } });
+          if (canTransition(cur.status, "ON_HOLD")) await transitionOrder(db, orderId, "ON_HOLD", { type: "ON_HOLD", message: msg });
+          else await recordOnce(db, orderId, "ATTENTION", msg);
+          results.push({ supplierCode: g.code, outcome: "FAILED", reason: `no supplier for ${e.sku}` });
+          continue;
+        }
         if ((e as { code?: string }).code !== "P2002") throw e;
         results.push(inProgress);
         continue;
