@@ -1,28 +1,42 @@
 import { NextResponse } from "next/server";
-import { runJob, JOB_NAMES } from "@/lib/automation/cycle";
+import { JOB_NAMES, type JobName } from "@/lib/automation/cycle";
+import { runDueJobs, runManagedJob } from "@/lib/automation/scheduler";
+import { newOwnerId } from "@/lib/automation/jobs";
 import { cronAuthorised } from "@/lib/security/cron";
 
 export const maxDuration = 300;
+export const dynamic = "force-dynamic";
 
 /**
- * Automation cycle, called by a scheduler (Netlify Scheduled Functions, cron, or Vercel Cron) with
- * Authorization: Bearer $CRON_SECRET. Each step is isolated; a failing supplier never blocks others.
- * Mode "discover" imports new products, "sync" refreshes stock/prices, "fulfil" submits paid orders,
- * "tracking" pulls shipment updates. Default runs everything in order.
+ * Automation trigger for serverless hosts (Netlify Scheduled Functions, Vercel Cron, GitHub Actions, any cron).
+ * Requires Authorization: Bearer $CRON_SECRET, where CRON_SECRET is at least 32 characters.
+ *   mode=due (default)  run every job that is due, within the time budget. Call this every minute or two.
+ *   mode=<job>          run one job now if it is not paused, dead-lettered or already running.
+ *   mode=all            run every job once (still skipping any that are locked, paused or dead-lettered).
+ * Calls are safe to overlap or repeat: each job is protected by a lease, so a duplicate trigger is skipped.
+ * GET is accepted as well as POST because some schedulers can only send GET.
  */
-export async function POST(req: Request) {
+async function handle(req: Request) {
   if (!cronAuthorised(req.headers.get("authorization"), process.env.CRON_SECRET)) {
     return NextResponse.json({ error: "unauthorised" }, { status: 401 });
   }
-  const mode = new URL(req.url).searchParams.get("mode") ?? "all";
-  const jobs = mode === "all" ? JOB_NAMES : JOB_NAMES.filter((j) => j === mode);
-  if (jobs.length === 0) return NextResponse.json({ error: "unknown mode" }, { status: 400 });
-  const out = [];
+  const mode = new URL(req.url).searchParams.get("mode") ?? "due";
+  const owner = newOwnerId("cron");
   try {
-    for (const j of jobs) out.push(await runJob(j, { discoverBudgetMs: 240_000 }));
+    if (mode === "due") {
+      const out = await runDueJobs({ owner, trigger: "cron", budgetMs: 240_000 });
+      return NextResponse.json({ ok: true, mode, out });
+    }
+    const jobs = mode === "all" ? JOB_NAMES : JOB_NAMES.filter((j) => j === mode);
+    if (jobs.length === 0) return NextResponse.json({ error: "unknown mode" }, { status: 400 });
+    const out = [];
+    for (const j of jobs as JobName[]) out.push(await runManagedJob(j, { owner, trigger: "cron", discoverBudgetMs: 240_000 / jobs.length, syncBudgetMs: 240_000 / jobs.length }));
+    return NextResponse.json({ ok: true, mode, out });
   } catch (e) {
     console.error("cron cycle failed:", (e as Error).name);
     return NextResponse.json({ error: "cycle failed" }, { status: 500 });
   }
-  return NextResponse.json({ ok: true, mode, out });
 }
+
+export const POST = handle;
+export const GET = handle;
