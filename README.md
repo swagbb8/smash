@@ -169,6 +169,42 @@ npm run worker                      # foreground; Ctrl-C or SIGTERM finishes run
 
 Duplicate or overlapping triggers are harmless (the lease skips them). Examples: `deploy/cron/github-actions.yml`, `deploy/cron/netlify-scheduled-function.ts.example`, `deploy/cron/vercel.json` (Vercel Cron sends `GET` with the bearer token automatically when `CRON_SECRET` is set). Generate a secret with `openssl rand -hex 32`. Serverless functions have time limits, so large first-time catalogue imports are slow there; an always-on worker is better for that.
 
+## Email and notifications
+
+**Nothing is sent by default.** The provider is the *dev outbox*: every message is rendered and stored in the
+`EmailMessage` table, and you read it at Admin > Email > Outbox. No email leaves the server until you pick Resend
+or Postmark, save a key, and tick "Authorise LIVE sending" in Admin > Email.
+
+- **Outbox.** Business events write one outbox row, never send inline: order confirmation (inside the
+  payment transaction), late payment, shipped (one per supplier shipment), delivered, refund issued, cancellation
+  (hooked in `transitionOrder`), subscription started/paused/resumed/cancelled, welcome, email verification,
+  password reset and password changed. Rows are unique per template + event + recipient, so replays queue nothing new.
+- **Delivery job** (`email`, every minute; also `POST /api/cron?mode=email`). Leased claims (`FOR UPDATE SKIP LOCKED`),
+  render from fresh data, retry with backoff (1 min doubling, 6 attempts) then DEAD (requeue from the admin page).
+  Runs during an emergency shutdown, because receipts and password resets are not supplier spending.
+- **Suppression.** Hard bounces, complaints and manual blocks stop all mail to an address; an unsubscribe stops
+  only non-transactional mail (welcome). Signed unsubscribe links, `List-Unsubscribe` + one-click POST.
+  Bounce webhooks: `/api/email/webhooks/resend` (Svix signature) and `/api/email/webhooks/postmark` (basic auth).
+- **Templates** (`src/lib/email/templates.ts`): branded from `src/config/brand.ts`, table layout, dark-mode
+  styles, plain-text twin, no images, pixels or tracked links (Postmark tracking is switched off per message;
+  Resend tracking is a domain setting you must leave off).
+- **Password reset and verification.** 256-bit single-use tokens, stored as SHA-256, reset expires in 1 hour,
+  verification in 48 hours; same answer for unknown addresses; 3 requests per hour per address, 10 per IP,
+  20 wrong tokens per IP per 15 minutes. A reset signs out every session. Secret links are scrubbed from the
+  outbox after sending through a real provider, and after 24 hours in the dev outbox.
+- **Owner alerts.** Set the owner alert address in Admin > Email. Alerts of severity *needs attention* (dead job,
+  failed order, spending limit holding orders, products hidden as unprofitable, recall, worker down for 15+
+  minutes, undeliverable customer email, supplier submission out of retries) get one email per alert key per 6
+  hours at most. Warnings go into one daily digest (after 14:00 UTC). The automation hook is
+  `queueOwnerAlert(alert)` in `src/lib/automation/owner-notify.ts`. Worker-down detection only works if something
+  other than the worker also triggers the email job (the cron endpoint), because a dead worker cannot report itself.
+- **Setup wizard.** `EMAIL_PROVIDER`, `EMAIL_API_KEY` and `EMAIL_FROM` (from the wizard or the host) fill in
+  whatever Admin > Email leaves unset. They never switch on live sending alone.
+
+**Resend and Postmark adapters are written from their official API docs and are not tested against the live
+services** (only against fakes). Before going live: verify your sending domain with the provider (SPF and
+DKIM records, plus a DMARC record), send yourself a test, and configure the bounce webhook.
+
 ## Browser tests
 
 With the server running on port 3100 and the dev seed loaded (`npx tsx scripts/seed.ts 120`):
