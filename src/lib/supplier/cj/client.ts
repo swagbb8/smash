@@ -19,6 +19,8 @@ export interface CJClientOptions {
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;
   baseUrl?: string;
+  /** Per-call deadline (headers and body). Default 30 s. */
+  timeoutMs?: number;
 }
 
 interface TokenState {
@@ -73,7 +75,7 @@ export class CJClient {
     // A hung CJ endpoint must not stall a job forever: each call has a 30 s deadline (headers and body).
     const ac = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const deadline = new Promise<never>((_, reject) => { timer = setTimeout(() => { ac.abort(); reject(new SupplierError(`CJ did not answer within 30s on ${path}`, "cj", true)); }, CJ_TIMEOUT_MS); });
+    const deadline = new Promise<never>((_, reject) => { timer = setTimeout(() => { ac.abort(); reject(new SupplierError(`CJ did not answer within ${Math.round((this.opts.timeoutMs ?? CJ_TIMEOUT_MS) / 1000)}s on ${path}`, "cj", true)); }, this.opts.timeoutMs ?? CJ_TIMEOUT_MS); });
     deadline.catch(() => {});
     let res: Response;
     let raw: string;

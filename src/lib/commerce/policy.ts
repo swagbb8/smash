@@ -76,7 +76,12 @@ function fromRow(row: { targetMarginRate: number; paymentFeeRate: number; paymen
 
 /** Reads the policy, creating the singleton with defaults on first use. */
 export async function getPricingPolicy(db: PrismaClient): Promise<PricingPolicy> {
-  const row = await db.pricingPolicy.upsert({ where: { id: "singleton" }, update: {}, create: { id: "singleton" } });
+  // Same pattern as getControls: a plain read, and an atomic create-if-missing on first use (no unique-violation race).
+  let row = await db.pricingPolicy.findUnique({ where: { id: "singleton" } });
+  if (!row) {
+    await db.pricingPolicy.createMany({ data: [{ id: "singleton" }], skipDuplicates: true });
+    row = await db.pricingPolicy.findUniqueOrThrow({ where: { id: "singleton" } });
+  }
   return fromRow(row);
 }
 

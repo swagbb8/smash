@@ -60,7 +60,7 @@ export async function POST(req: Request) {
   } catch (e) {
     if (e instanceof CustomerFacingError) return NextResponse.json({ error: e.message }, { status: 400 });
     // Gate messages, Prisma and Stripe errors can name internal state or schema: log the class only and answer generically.
-    console.error("checkout failed:", (e as Error).name);
+    console.error("checkout failed:", (e as Error).name, (e as { code?: string }).code ?? "");
     return NextResponse.json({ error: "Checkout is unavailable right now. Please try again later." }, { status: 500 });
   }
 }

@@ -142,6 +142,13 @@ async function upsertDetail(
   policy: PricingPolicy,
   report: ImportReport,
 ) {
+  const malformed = malformedReason(d);
+  if (malformed) {
+    // Supplier data that cannot be priced safely never reaches the catalogue (NaN would slip past every price rule).
+    report.excluded++;
+    report.errors.push({ externalId: typeof d?.externalId === "string" ? d.externalId : undefined, message: `malformed supplier data: ${malformed}` });
+    return;
+  }
   const inStock = d.variants.filter((v) => v.stock > 0);
   const cheapest = [...(inStock.length ? inStock : d.variants)].sort((a, b) => a.costCents - b.costCents)[0];
   if (!cheapest) {
@@ -281,4 +288,25 @@ function shortHash(s: string): string {
   let h = 0;
   for (const c of s) h = (h * 31 + c.charCodeAt(0)) >>> 0;
   return h.toString(36);
+}
+
+const MAX_TITLE_CHARS = 300;
+const MAX_DESCRIPTION_CHARS = 20_000;
+
+/** Null when the detail is usable; otherwise a short reason. Checks types and ranges, not business rules. */
+export function malformedReason(d: SupplierProductDetail): string | null {
+  if (!d || typeof d !== "object") return "not an object";
+  if (typeof d.externalId !== "string" || !d.externalId.trim()) return "missing externalId";
+  if (typeof d.title !== "string" || !d.title.trim()) return "missing title";
+  if (d.title.length > MAX_TITLE_CHARS) return `title longer than ${MAX_TITLE_CHARS} characters`;
+  if (d.description !== undefined && d.description !== null && (typeof d.description !== "string" || d.description.length > MAX_DESCRIPTION_CHARS)) return "description is not text or too long";
+  if (!Array.isArray(d.imageUrls) || d.imageUrls.some((u) => typeof u !== "string")) return "imageUrls is not a list of strings";
+  if (!Array.isArray(d.variants)) return "variants is not a list";
+  for (const v of d.variants) {
+    if (!v || typeof v.externalVariantId !== "string" || !v.externalVariantId) return "variant without externalVariantId";
+    if (!Number.isSafeInteger(v.costCents) || v.costCents <= 0) return `variant ${v.externalVariantId}: cost is not a positive whole number of cents`;
+    if (!Number.isSafeInteger(v.stock) || v.stock < 0) return `variant ${v.externalVariantId}: stock is not a whole number >= 0`;
+    if (typeof v.optionLabel !== "string") return `variant ${v.externalVariantId}: optionLabel is not text`;
+  }
+  return null;
 }

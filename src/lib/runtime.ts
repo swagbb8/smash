@@ -5,12 +5,12 @@ import type { SupplierAdapter } from "./supplier/types";
 import type { ControlState } from "./commerce/controls";
 
 export async function getControls(client: PrismaClient = db): Promise<ControlState & { updatedAt: Date }> {
-  const c = await client.controlSettings.upsert({
-    where: { id: "singleton" },
-    update: {},
-    create: {},
-  });
-  return c;
+  // Read first: this runs on every checkout and job, and a plain read takes no row lock. On first use the row is
+  // created with ON CONFLICT DO NOTHING, so concurrent first requests cannot fail with a unique violation.
+  const found = await client.controlSettings.findUnique({ where: { id: "singleton" } });
+  if (found) return found;
+  await client.controlSettings.createMany({ data: [{ id: "singleton" }], skipDuplicates: true });
+  return client.controlSettings.findUniqueOrThrow({ where: { id: "singleton" } });
 }
 
 export async function setControls(patch: Partial<ControlState>, client: PrismaClient = db) {
