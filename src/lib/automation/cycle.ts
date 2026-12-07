@@ -5,10 +5,11 @@ import { syncSupplierInventory } from "./sync";
 import { repriceCatalog } from "./reprice";
 import { submitOrderToSuppliers, retryDueSupplierOrders, syncTracking } from "./fulfillment";
 import { retryStripeEvents } from "../payments/stripe-events";
+import { runRecallCheck } from "../compliance/recalls/job";
 import { refreshTrendScores } from "../storefront/trending";
 
-export type JobName = "discover" | "sync" | "reprice" | "fulfil" | "tracking" | "retry";
-export const JOB_NAMES: JobName[] = ["discover", "sync", "reprice", "fulfil", "tracking", "retry"];
+export type JobName = "discover" | "sync" | "reprice" | "fulfil" | "tracking" | "retry" | "recalls";
+export const JOB_NAMES: JobName[] = ["discover", "sync", "reprice", "fulfil", "tracking", "retry", "recalls"];
 
 /**
  * Runs one automation job for every enabled supplier. Each supplier and each order is isolated,
@@ -26,6 +27,9 @@ export async function runJob(job: JobName, opts: { discoverBudgetMs?: number } =
     // Trending follows paid orders, so it refreshes with discovery. It has no scheduler of its own.
     const trending = await isolate("trending", refreshTrendScores(db));
     result = { imports, trending };
+  } else if (job === "recalls") {
+    // openFDA food/drug/device enforcement and CPSC. Quarantines matches and notifies the owner; needs no supplier.
+    result = await isolate("recalls", runRecallCheck(db));
   } else if (job === "sync") {
     result = await Promise.all([...adapters.values()].map((a) => isolate(a.code, syncSupplierInventory(db, a))));
   } else if (job === "reprice") {

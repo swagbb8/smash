@@ -12,6 +12,7 @@ const SCHEDULE: Record<JobName, number> = {
   tracking: 30 * 60_000,
   retry: 2 * 60_000,
   discover: 6 * 60 * 60_000,
+  recalls: 6 * 60 * 60_000,
 };
 
 const running = new Set<JobName>();
