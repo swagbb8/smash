@@ -29,7 +29,8 @@ export interface FactsInput {
   taxCode?: string | null;
 }
 
-export const TAX_CODE_PATTERN = /^txcd_\d{8}$/;
+import { TAX_CODE_PATTERN } from "../tax/tax-codes";
+export { TAX_CODE_PATTERN };
 
 export class FactsError extends Error {}
 

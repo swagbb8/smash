@@ -11,7 +11,7 @@ export const metadata: Metadata = {
   description: brand.tagline,
 };
 
-const POLICY_LINKS = [["/policies/shipping", "Shipping"], ["/policies/returns", "Returns"], ["/policies/privacy", "Privacy"], ["/policies/terms", "Terms"]] as const;
+const POLICY_LINKS = [["/policies/shipping", "Shipping"], ["/policies/returns", "Returns"], ["/policies/privacy", "Privacy"], ["/policies/terms", "Terms"], ["/product-safety", "Product safety"]] as const;
 
 const linkClass = "min-h-11 items-center rounded-md px-2 text-sm font-medium text-neutral-800 hover:text-neutral-900 hover:underline";
 

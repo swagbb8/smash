@@ -15,6 +15,8 @@ import { RecordProductView } from "@/components/RecordProductView";
 import { SubscribeForm } from "@/components/SubscribeForm";
 import { ReviewForm } from "@/components/ReviewForm";
 import { ProductGallery } from "@/components/ProductGallery";
+import { ProductSafetyPanel } from "@/components/ProductSafetyPanel";
+import { buildSafetyView } from "@/lib/compliance/product-page";
 
 interface Flash { subError?: string; subscribed?: string; reviewError?: string; reviewed?: string }
 
@@ -60,6 +62,8 @@ export default async function ProductPage({ params, searchParams }: { params: Pr
   const first = product.variants[0];
   const pricesDiffer = product.variants.some((v) => v.priceCents !== first?.priceCents);
   const images = product.imageUrls.slice(0, 4);
+  // Descriptions are shown through the claims filter; disease-claim sentences never reach the page.
+  const safeDescription = buildSafetyView(product).description;
 
   return (
     <article className="space-y-10">
@@ -152,12 +156,14 @@ export default async function ProductPage({ params, searchParams }: { params: Pr
         </div>
       </div>
 
-      {product.description ? (
+      {safeDescription ? (
         <section aria-labelledby="description-heading" className="max-w-3xl">
           <h2 id="description-heading" className="text-lg font-bold">Description</h2>
-          <p className="mt-2 whitespace-pre-line leading-relaxed text-neutral-800">{product.description}</p>
+          <p className="mt-2 whitespace-pre-line leading-relaxed text-neutral-800">{safeDescription}</p>
         </section>
       ) : null}
+
+      <ProductSafetyPanel product={product} />
 
       <section aria-labelledby="reviews-heading" className="border-t border-neutral-200 pt-8">
         <h2 id="reviews-heading" className="text-lg font-bold">Reviews</h2>
