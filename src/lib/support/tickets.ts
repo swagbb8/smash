@@ -14,7 +14,6 @@ const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 /** Removes control characters (keeps newlines and tabs in bodies) and trims. */
 export function clean(text: unknown, max: number, keepNewlines = false): string {
   const s = typeof text === "string" ? text : "";
-  // eslint-disable-next-line no-control-regex
   const stripped = s.replace(keepNewlines ? /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g : /[\u0000-\u001F\u007F]/g, "");
   return stripped.trim().slice(0, max);
 }
