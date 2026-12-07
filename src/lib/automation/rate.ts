@@ -29,6 +29,14 @@ export async function takeBudget(db: PrismaClient, supplier: string, n: number, 
   return { granted: rows.length > 0 && n <= perMinute, retryAfterMs: start + WINDOW_MS - now };
 }
 
+/** Thrown when a supplier's shared request budget is spent. Callers stop and resume later instead of skipping work. */
+export class RateBudgetError extends SupplierError {
+  constructor(supplier: string, perMinute: number) {
+    super(`rate budget exhausted for ${supplier} (${perMinute}/min)`, supplier, true);
+    this.name = "RateBudgetError";
+  }
+}
+
 const BUDGETED = ["searchProducts", "getProduct", "getFreight", "getTracking"] as const;
 
 /**
@@ -50,7 +58,7 @@ export function withRateBudget(
       const r = await takeBudget(db, adapter.code, 1, perMinute, now());
       if (r.granted) return;
       const pause = r.retryAfterMs + Math.floor(Math.random() * 250);
-      if (now() - began + pause > maxWait) throw new SupplierError(`rate budget exhausted for ${adapter.code} (${perMinute}/min)`, adapter.code, true);
+      if (now() - began + pause > maxWait) throw new RateBudgetError(adapter.code, perMinute);
       await sleep(pause);
     }
   };

@@ -3,6 +3,7 @@ import type { SupplierAdapter, SupplierProductDetail } from "../supplier/types";
 import { estimateNetProfitCents, guardedRetailCents } from "../commerce/pricing";
 import { dedupeKey, evaluateEligibility } from "../commerce/catalog-rules";
 import { getPricingPolicy, type PricingPolicy } from "../commerce/policy";
+import { RateBudgetError } from "./rate";
 
 export { DEFAULT_POLICY, type PricingPolicy } from "../commerce/policy";
 
@@ -85,6 +86,12 @@ export async function importFromSupplier(
           if (!detail) continue;
           await upsertDetail(db, adapter, supplier.id, detail, policy, report);
         } catch (e) {
+          if (e instanceof RateBudgetError) {
+            // Out of supplier budget: stop without moving the cursor, so this page is read again next run.
+            report.errors.push({ message: `${e.message}; the next run continues from page ${page}` });
+            report.complete = false;
+            return report;
+          }
           report.errors.push({ externalId: s.externalId, message: (e as Error).message });
         }
       }
@@ -122,7 +129,8 @@ async function upsertDetail(
       shippingCents = q.costCents;
       maxDays = q.maxDays;
     }
-  } catch {
+  } catch (e) {
+    if (e instanceof RateBudgetError) throw e; // not a missing quote: the caller stops and retries later
     // Freight unavailable: keep the listing out of publication until a quote exists.
     report.excluded++;
     report.errors.push({ externalId: d.externalId, message: "freight quote unavailable" });

@@ -115,11 +115,14 @@ export async function acquireLease(
     if (!opts.force && st.deadLetteredAt) return { ok: false as const, reason: "dead-lettered" as const };
     const active = await tx.jobState.count({ where: { leaseExpiresAt: { gt: now }, job: { not: job } } });
     if (active >= (opts.maxConcurrent ?? MAX_CONCURRENT_JOBS)) return { ok: false as const, reason: "concurrency-limit" as const };
-    const attempt = st.consecutiveFailures + 1;
+    // A forced run of a dead-lettered job starts a fresh streak: if it fails again it is retried with backoff
+    // from attempt 1 instead of being dead-lettered straight back.
+    const resetStreak = !!(opts.force && st.deadLetteredAt);
+    const attempt = resetStreak ? 1 : st.consecutiveFailures + 1;
     const run = await tx.jobRun.create({ data: { job, status: "RUNNING", attempt, trigger: opts.trigger ?? "worker", owner, startedAt: now, heartbeatAt: now } });
     await tx.jobState.update({
       where: { job },
-      data: { leaseOwner: owner, leaseExpiresAt: new Date(now.getTime() + p.leaseMs), heartbeatAt: now, currentRunId: run.id, lastRunAt: now, ...(opts.force ? { deadLetteredAt: null } : {}) },
+      data: { leaseOwner: owner, leaseExpiresAt: new Date(now.getTime() + p.leaseMs), heartbeatAt: now, currentRunId: run.id, lastRunAt: now, ...(resetStreak ? { deadLetteredAt: null, consecutiveFailures: 0, lastStatus: null } : {}) },
     });
     return { ok: true as const, runId: run.id, attempt, recovered };
   });

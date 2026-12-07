@@ -537,7 +537,10 @@ model JobRun {
 // Owner-visible alert, e.g. a job failing repeatedly or a stuck order. dedupeKey keeps one open alert per problem.
 model AutomationAlert {
   id             String    @id @default(cuid())
-  kind           String    // job.failing | job.dead | order.stuck | supplier-order.stuck | lease.recovered
+  kind           String    // job.failing | job.dead | order.stuck | supplier-order.stuck | lease.recovered | ...
+  severity       String    @default("warning") // info | warning | needs_attention
+  notifyOwner    Boolean   @default(false)     // handed to owner-notify.ts (email outbox) when opened
+  emailedAt      DateTime?                     // set by the notifications outbox once sent
   dedupeKey      String
   subject        String
   message        String
@@ -549,6 +552,7 @@ model AutomationAlert {
   acknowledgedAt DateTime?
   @@index([resolvedAt, createdAt])
   @@index([dedupeKey])
+  @@index([severity, resolvedAt])
 }
 
 // Where discovery stopped for one supplier and keyword, so the next run continues there.
@@ -570,4 +574,18 @@ model RateWindow {
   windowStart DateTime
   used        Int       @default(0)
   @@id([supplier, windowStart])
+}
+
+// Failure streak per (job, supplier), so one broken supplier is backed off and dead-lettered on its own
+// while discovery and sync carry on for the others. The job itself is only dead-lettered when everything fails.
+model SupplierJobState {
+  job                 String
+  supplier            String
+  consecutiveFailures Int       @default(0)
+  nextAttemptAt       DateTime?
+  deadLetteredAt      DateTime?
+  lastError           String?
+  lastSuccessAt       DateTime?
+  updatedAt           DateTime  @updatedAt
+  @@id([job, supplier])
 }
