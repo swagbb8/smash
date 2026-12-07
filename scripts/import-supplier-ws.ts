@@ -1,0 +1,23 @@
+// Bulk CJ import over Neon's websocket, run from the workspace against the preview database (the always-on worker's job, done by hand
+// while no worker host is set up). Same pipeline, compliance gate, profit rules and daily limit as the store.
+import { PrismaClient } from "@prisma/client";
+import { PrismaNeon } from "@prisma/adapter-neon";
+import { neonConfig } from "@neondatabase/serverless";
+import ws from "ws";
+import { buildAdapterFor } from "../src/lib/supplier/connections";
+import { importFromSupplier } from "../src/lib/automation/import";
+neonConfig.webSocketConstructor = ws;
+const KEYWORDS = ["", "fitness", "gym", "yoga", "resistance band", "dumbbell", "shaker bottle", "phone", "headphones", "speaker", "charger", "smart watch", "led", "camera",
+  "dog", "cat", "pet bed", "car", "car accessories", "kitchen", "home decor", "storage", "bathroom", "tools", "garden", "camping", "outdoor",
+  "women dress", "men shirt", "hoodie", "shoes", "sneakers", "bag", "backpack", "jewelry", "necklace", "watch", "beauty", "makeup", "hair",
+  "toys", "kids", "baby", "office", "desk", "gaming", "keyboard", "mouse", "lamp", "furniture"];
+async function main() {
+  const db = new PrismaClient({ adapter: new PrismaNeon({ connectionString: process.env.DATABASE_URL_UNPOOLED! }) });
+  const adapter = await buildAdapterFor(db, "cj");
+  const deadline = Date.now() + Number(process.env.BUDGET_MIN ?? 9) * 60_000;
+  const r = await importFromSupplier(db, adapter!, { keywords: KEYWORDS, pageSize: 50, deadline, resume: true });
+  const pub = await db.product.count({ where: { published: true, listings: { some: { supplier: { code: "cj" } } } } });
+  console.log(JSON.stringify({ scanned: r.scanned, published: r.published, excluded: r.excluded, held: r.held, errors: r.errors.length, firstError: r.errors[0]?.message?.slice(0, 160), cjPublishedTotal: pub }));
+  await db.$disconnect();
+}
+void main().catch((e) => { console.error("failed:", (e as Error).message.slice(0, 300)); process.exit(1); });
