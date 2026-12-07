@@ -1,3 +1,4 @@
+import { refreshStoredIntegrations } from "@/lib/ops/stored-config";
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { verifyWebhook } from "@/lib/payments/stripe";
@@ -14,6 +15,7 @@ export async function POST(req: Request) {
   const sig = req.headers.get("stripe-signature") ?? "";
   let event;
   try {
+    await refreshStoredIntegrations();
     event = verifyWebhook(raw, sig);
   } catch {
     // The signature library's wording is not returned: it can name the expected secret format.

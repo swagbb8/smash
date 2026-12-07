@@ -1,4 +1,5 @@
 "use server";
+import { refreshStoredIntegrations } from "@/lib/ops/stored-config";
 
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
@@ -148,6 +149,7 @@ export async function refundAction(formData: FormData) {
   const reason = String(formData.get("reason") ?? "").slice(0, 200);
   let msg: string;
   try {
+    await refreshStoredIntegrations();
     const r = await issueRefund(db, { orderId, amountCents, reason, mode: stripeMode(), gateway: () => getStripe() });
     msg = `refund recorded; order is now ${r.orderStatus.replace(/_/g, " ").toLowerCase()}, $${(r.remainingCents / 100).toFixed(2)} still refundable`;
   } catch (e) {

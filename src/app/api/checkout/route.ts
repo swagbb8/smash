@@ -1,3 +1,4 @@
+import { refreshStoredIntegrations } from "@/lib/ops/stored-config";
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { readVisitorId as visitorId } from "@/lib/visitor";
@@ -33,6 +34,7 @@ export async function POST(req: Request) {
       isGuest: !customer,
       state,
     });
+    await refreshStoredIntegrations();
     const stripe = getStripe({ allowLive: controls.liveCheckoutEnabled });
     // A double click or a resubmitted form sends the same cart twice. The same idempotency key makes Stripe return
     // the same session (and coupon) instead of a second one, so the customer can never hold two open checkouts.

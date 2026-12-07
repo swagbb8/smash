@@ -36,3 +36,16 @@ export async function applyStoredIntegrations(client: PrismaClient = defaultDb, 
   }
   return applied;
 }
+
+// Serverless instances and the worker live for hours, so settings the owner saves in the wizard later must still
+// reach them: re-read the stored values at most every 30 s before anything that uses Stripe or email.
+let refreshedAt = 0;
+export async function refreshStoredIntegrations(force = false): Promise<void> {
+  if (!force && Date.now() - refreshedAt < 30_000) return;
+  refreshedAt = Date.now();
+  try {
+    await applyStoredIntegrations();
+  } catch {
+    // Database unavailable: keep the values already loaded.
+  }
+}

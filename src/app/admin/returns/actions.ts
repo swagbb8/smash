@@ -1,4 +1,5 @@
 "use server";
+import { refreshStoredIntegrations } from "@/lib/ops/stored-config";
 
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
@@ -102,6 +103,7 @@ export async function returnStepAction(formData: FormData) {
   } else if (step === "received") {
     ok = await markReturnReceived(db, id, str(formData, "condition") || "Received");
   } else if (step === "refund") {
+    await refreshStoredIntegrations();
     const r = await refundReturn(db, id, stripeDeps());
     ok = r.ok;
     msg = r.ok ? `Refunded $${(r.refundCents / 100).toFixed(2)}.` : r.error;
@@ -121,6 +123,7 @@ export async function cancellationStepAction(formData: FormData) {
   let msg = "";
   if (step === "deny") msg = (await denyCancellation(db, id, str(formData, "reason") || "Cancellation not possible")) ? "Denied." : "Not available.";
   else {
+    await refreshStoredIntegrations();
     const r = await processCancellation(db, id, { adapters: await getActiveAdapters(), ...stripeDeps() }, { supplierConfirmed: step === "confirm" });
     msg = `${r.status.toLowerCase().replace("_", " ")}${r.note ? `: ${r.note}` : ""}`;
   }
@@ -133,6 +136,7 @@ export async function ownerCancelAction(formData: FormData) {
   const r = await createCancellationRequest(db, str(formData, "orderId"), { source: "OWNER", reason: str(formData, "reason") });
   if (!r.ok) back("/admin/returns", r.error);
   else {
+    await refreshStoredIntegrations();
     const p = await processCancellation(db, r.id, { adapters: await getActiveAdapters(), ...stripeDeps() });
     back("/admin/returns", `${p.status.toLowerCase().replace("_", " ")}${p.note ? `: ${p.note}` : ""}`);
   }

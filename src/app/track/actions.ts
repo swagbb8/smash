@@ -1,4 +1,5 @@
 "use server";
+import { refreshStoredIntegrations } from "@/lib/ops/stored-config";
 
 import { headers } from "next/headers";
 import { db } from "@/lib/db";
@@ -40,6 +41,7 @@ export async function requestCancellationAction(_prev: ActionState, formData: Fo
   const policy = await getSupportPolicy(db);
   if (policy.autoCancelBeforeShipment && !r.existing) {
     // Carried out right away; if a supplier cannot be cancelled by API the request is flagged for the owner instead.
+    await refreshStoredIntegrations();
     await processCancellation(db, r.id, { adapters: await getActiveAdapters(), mode: stripeMode(), gateway: () => getStripe() as never });
   }
   return { ok: true, message: "Your cancellation request is in. Look up your order again to see where it stands." };

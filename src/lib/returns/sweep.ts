@@ -10,6 +10,7 @@ import { reprocessFailedCJEvents } from "../supplier/cj/webhook";
  * Each part is isolated. Stripe is only touched in test mode (the same rule issueRefund applies).
  */
 export async function runReturnsSweep(db: PrismaClient, adapters: Map<string, SupplierAdapter>) {
+  await (await import("../ops/stored-config")).refreshStoredIntegrations();
   const mode = stripeMode();
   const gateway = () => getStripe() as never;
   const isolate = <T>(label: string, p: Promise<T>) => p.catch((e) => ({ error: `${label}: ${(e as Error).message}` }));
