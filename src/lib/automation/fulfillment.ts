@@ -94,6 +94,19 @@ export async function submitOrderToSuppliers(
   });
   if (!SUBMITTABLE.includes(order.status)) return [{ supplierCode: "-", outcome: "SKIPPED", reason: `order status ${order.status}` }];
 
+  // Compliance guard: never send a recalled, blocked or held product to a supplier. Orders not yet submitted are held for the owner.
+  if (order.status !== "SUBMITTED_TO_SUPPLIER") {
+    const unsafe = await db.product.findMany({
+      where: { id: { in: order.items.map((i) => i.productId) }, complianceStatus: { in: ["QUARANTINED", "BLOCKED"] } },
+      select: { title: true, complianceStatus: true },
+    });
+    if (unsafe.length) {
+      const msg = `compliance hold: ${unsafe.map((u) => `${u.title} (${u.complianceStatus.toLowerCase()})`).join(", ")}; review before fulfilling or refund the customer`;
+      await transitionOrder(db, orderId, "ON_HOLD", { type: "ON_HOLD", message: msg });
+      return [{ supplierCode: "-", outcome: "SKIPPED", reason: msg }];
+    }
+  }
+
   // Group lines by chosen supplier.
   type Line = { item: (typeof order.items)[number]; externalVariantId: string };
   const groups = new Map<string, { code: string; supplierId: string; lines: Line[]; cost: number; freight: number }>();

@@ -1,0 +1,80 @@
+{
+ "meta": {
+  "recorded_from": "https://api.fda.gov/food/enforcement.json?limit=3&search=report_date:[20241001+TO+20241231]",
+  "recorded_on": "2026-12-06",
+  "results": {
+   "skip": 0,
+   "limit": 3,
+   "total": 323
+  },
+  "last_updated": "2026-11-25"
+ },
+ "results": [
+  {
+   "status": "Terminated",
+   "city": "Oak Brook",
+   "state": "IL",
+   "country": "United States",
+   "classification": "Class II",
+   "openfda": {},
+   "product_type": "Food",
+   "event_id": "95578",
+   "recalling_firm": "Treehouse Foods",
+   "voluntary_mandated": "Voluntary: Firm initiated",
+   "initial_firm_notification": "Letter",
+   "recall_number": "F-0206-2025",
+   "product_description": "GOOD & GATHER\t12/9oz GRDL WFL MINI HSTYLE ORG-GDGTR\tUPC\t085239343029 H-E-B\t12/9oz GRDL WFL MINI HSTYLE ORG-HEBUT\tUPC\t041220708413 365 ORGANIC\t12/9oz GRDL WFL MINI HSTYLE ORG - 365OR\tUPC\t099482436995 WEGMANS\t12/9oz GRDL WFL MINI HSTYLE ORG - WEGMN\tUPC\t077890481448",
+   "reason_for_recall": "potential to be contaminated with Listeria monocytogenes",
+   "recall_initiation_date": "20241017",
+   "center_classification_date": "20241127",
+   "termination_date": "20250811",
+   "report_date": "20241204",
+   "code_info": "All Batch Codes starting with 2C and within shelf-life. Best By Dates: OCT 01 2024 to OCT 11 2025",
+   "more_code_info": ""
+  },
+  {
+   "status": "Terminated",
+   "city": "Kent",
+   "state": "WA",
+   "country": "United States",
+   "classification": "Class II",
+   "openfda": {},
+   "product_type": "Food",
+   "event_id": "95379",
+   "recalling_firm": "Lemonland Food Corp",
+   "voluntary_mandated": "Voluntary: Firm initiated",
+   "initial_firm_notification": "Two or more of the following: Email, Fax, Letter, Press Release, Telephone, Visit",
+   "recall_number": "F-0049-2025",
+   "product_description": "Item FLD1040A, Wild Leeks, distributed in plastic clamshell containers. Net wt. 0.315lb.  The H-Mart label declares: Wild Leeks, Sugar, Soy Sauce.",
+   "reason_for_recall": "Soy Sauce is declare but Wheat and Fish (Anchovy) are not declared.",
+   "recall_initiation_date": "20240911",
+   "center_classification_date": "20241016",
+   "termination_date": "20241126",
+   "report_date": "20241023",
+   "code_info": "Exp dates: 9/10/24 and 9/11/24",
+   "more_code_info": ""
+  },
+  {
+   "status": "Terminated",
+   "city": "Bend",
+   "state": "OR",
+   "country": "United States",
+   "classification": "Class III",
+   "openfda": {},
+   "product_type": "Food",
+   "event_id": "95346",
+   "recalling_firm": "My Chai Inc",
+   "voluntary_mandated": "Voluntary: Firm initiated",
+   "initial_firm_notification": "Telephone",
+   "recall_number": "F-0119-2025",
+   "product_description": "Oregon Orchards Banana Smoothie Mix. Product is packaged in the same square 0.5gallon HDPE plastic bottles and the volume is 68 fl oz.  Ingredients: Sugar, banana puree, water, natural flavor, citric acid, xanthan gum, sodium benzoate (to help protect flavor-1/10 of 1%), vanilla extract. Made by: MyChai, Inc. 1110 SE Centennial St. # 6, Bend, OR 97702  Up until fall of 2023, expiration dates were 2 years from the date of production. In the fall of 2023 expiration dates were extended an additional year to 3 years from the production date.",
+   "reason_for_recall": "Acidified product is recalled due to lack production record.",
+   "recall_initiation_date": "20240821",
+   "center_classification_date": "20241104",
+   "termination_date": "20260203",
+   "report_date": "20241113",
+   "code_info": "Batch numbers and Expiration Dates:  RC080321-BANASM 8/3/23 RC060321-BANASM 6/3/23 RC111921-BANASM 11/19/23 AH042822-BANASM 4/27/24 RC062422-BANASM 6/23/24 RC091622-BANASM 9/15/24 RC071523-BANASM 7/14/25 RC112023-BANASM 11/19/26",
+   "more_code_info": ""
+  }
+ ]
+}

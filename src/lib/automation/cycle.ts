@@ -5,6 +5,7 @@ import { syncSupplierInventory } from "./sync";
 import { repriceCatalog } from "./reprice";
 import { submitOrderToSuppliers, retryDueSupplierOrders, syncTracking } from "./fulfillment";
 import { retryStripeEvents } from "../payments/stripe-events";
+import { runRecallCheck } from "../compliance/recalls/job";
 import { refreshTrendScores } from "../storefront/trending";
 import { runReturnsSweep } from "../returns/sweep";
 import { runEmailDelivery } from "../email/delivery";
@@ -16,8 +17,8 @@ import { detectStuckOrders } from "./stuck";
 import { pruneAutomationData, recoverStaleLeases } from "./jobs";
 import type { SupplierAdapter } from "../supplier/types";
 
-export type JobName = "discover" | "sync" | "reprice" | "fulfil" | "tracking" | "retry" | "watchdog" | "email";
-export const JOB_NAMES: JobName[] = ["discover", "sync", "reprice", "fulfil", "tracking", "retry", "watchdog", "email"];
+export type JobName = "discover" | "sync" | "reprice" | "fulfil" | "tracking" | "retry" | "watchdog" | "email" | "recalls";
+export const JOB_NAMES: JobName[] = ["discover", "sync", "reprice", "fulfil", "tracking", "retry", "watchdog", "email", "recalls"];
 
 /**
  * Decides whether a job result means the job failed (and should be retried with backoff) rather than finished.
@@ -63,6 +64,14 @@ export async function runJob(job: JobName, opts: { discoverBudgetMs?: number; sy
     // Trending follows paid orders, so it refreshes with discovery. It has no scheduler of its own.
     const trending = await isolate("trending", refreshTrendScores(db));
     result = { imports, trending };
+  } else if (job === "recalls") {
+    // openFDA food/drug/device enforcement and CPSC. Quarantines matches and notifies the owner; needs no supplier.
+    // Wrapped in a list so failureOf() sees a total failure (every feed down) and the runtime retries with backoff.
+    // RECALL_FEEDS=off disables live feed calls (set in the test config so no test reaches the network).
+    result = process.env.RECALL_FEEDS === "off" ? [{ skipped: "recall feeds disabled (RECALL_FEEDS=off)" }] : [await isolate("recalls", runRecallCheck(db).then((r) => {
+      if (Object.keys(r.fetched).length === 0 && r.errors.length > 0) throw new Error(`every recall feed failed: ${r.errors.slice(0, 2).join("; ")}`);
+      return r;
+    }))];
   } else if (job === "sync") {
     result = await Promise.all([...adapters.values()].map((a) => isolate(a.code, syncSupplierInventory(db, a, undefined, { deadline: Date.now() + (opts.syncBudgetMs ?? 8 * 60_000) }))));
   } else if (job === "reprice") {

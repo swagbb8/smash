@@ -7,7 +7,7 @@ import { logoutAction } from "./actions";
 const NAV = [
   ["/admin", "Overview"], ["/admin/products", "Products"], ["/admin/connections", "Supplier connections"], ["/admin/suppliers", "Supplier tools"],
   ["/admin/comparison", "Supplier comparison"], ["/admin/orders", "Orders"], ["/admin/refunds", "Refunds"], ["/admin/finance", "Finance"], ["/admin/coupons", "Coupons"],
-  ["/admin/reviews", "Reviews"], ["/admin/shipping-tax", "Shipping & tax"], ["/admin/returns", "Returns & cancellations"], ["/admin/claims", "Supplier claims"], ["/admin/support", "Support inbox"],
+  ["/admin/reviews", "Reviews"], ["/admin/shipping-tax", "Shipping & tax"], ["/admin/returns", "Returns & cancellations"], ["/admin/claims", "Supplier claims"], ["/admin/support", "Support inbox"], ["/admin/compliance", "Compliance"],
   ["/admin/automation", "Automation"], ["/admin/alerts", "Alerts"], ["/admin/email", "Email"], ["/admin/setup", "Setup wizard"], ["/admin/settings", "Settings"],
 ];
 

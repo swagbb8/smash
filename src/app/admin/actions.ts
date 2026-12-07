@@ -88,6 +88,10 @@ export async function toggleProductAction(formData: FormData) {
   await requireAdmin();
   const id = String(formData.get("productId"));
   const p = await db.product.findUniqueOrThrow({ where: { id } });
+  if (!p.published && p.complianceStatus !== "CLEARED") {
+    // Compliance holds cannot be bypassed by the publish button; clear the case in Compliance first.
+    redirect(`/admin/compliance?msg=${encodeURIComponent(`"${p.title}" is ${p.complianceStatus.toLowerCase()} by compliance and cannot be published`)}`);
+  }
   await db.product.update({ where: { id }, data: { published: !p.published } });
   await db.variant.updateMany({ where: { productId: id }, data: { available: !p.published } });
   await db.auditLog.create({ data: { actor: "owner", action: "product.toggle", detail: { id, published: !p.published } } });

@@ -75,36 +75,70 @@ model SupplierReliability {
 }
 
 model Category {
-  id       String     @id @default(cuid())
-  slug     String     @unique
-  name     String
-  parentId String?
-  parent   Category?  @relation("CategoryTree", fields: [parentId], references: [id])
-  children Category[] @relation("CategoryTree")
-  products Product[]
+  id        String    @id @default(cuid())
+  slug      String    @unique
+  name      String
+  parentId  String?
+  parent    Category? @relation("CategoryTree", fields: [parentId], references: [id])
+  children  Category[] @relation("CategoryTree")
+  products  Product[]
+  mappings  CategoryMapping[]
+  ingestibleKind String? // FOOD | SUPPLEMENT | ENERGY_DRINK | PET_FOOD; inherited by descendants without their own value
+  sortOrder Int       @default(0)
+  blurb     String?   // short department description shown on the department page
 }
 
 // Canonical sellable product (one per duplicate-cluster)
 model Product {
-  id              String                   @id @default(cuid())
-  slug            String                   @unique
-  title           String
-  description     String                   @default("")
-  brand           String?
-  categoryId      String?
-  category        Category?                @relation(fields: [categoryId], references: [id])
-  dedupeKey       String                   @unique // normalized fingerprint
-  imageUrls       String[]                 @default([])
-  published       Boolean                  @default(false)
-  createdAt       DateTime                 @default(now())
-  updatedAt       DateTime                 @updatedAt
-  variants        Variant[]
-  listings        SupplierListing[]
-  orderItems      OrderItem[]
-  wishlist        WishlistItem[]
-  reviews         Review[]
-  trendScore      Float                    @default(0)
-  discountPercent Int                      @default(0)
+  id          String   @id @default(cuid())
+  slug        String   @unique
+  title       String
+  description String   @default("")
+  brand       String?
+  categoryId  String?
+  category    Category? @relation(fields: [categoryId], references: [id])
+  dedupeKey   String   @unique // normalized fingerprint
+  imageUrls   String[] @default([])
+  published   Boolean  @default(false)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  variants    Variant[]
+  listings    SupplierListing[]
+  orderItems  OrderItem[]
+  wishlist    WishlistItem[]
+  reviews     Review[]
+  trendScore  Float    @default(0)
+  discountPercent Int   @default(0)
+  // --- Compliance (see src/lib/compliance). A product is sellable only when complianceStatus = CLEARED. ---
+  complianceStatus   String    @default("CLEARED") // CLEARED | HELD (admin review queue) | BLOCKED (never-sell rule) | QUARANTINED (recall match)
+  complianceReasons  Json?     // [{ source, code, message }] from the last evaluation
+  complianceCheckedAt DateTime?
+  ingestibleKind     String?   // FOOD | SUPPLEMENT | ENERGY_DRINK | PET_FOOD; null for general merchandise
+  ingredients        String?
+  allergens          String[]  @default([])
+  allergensDeclared  Boolean   @default(false) // true = an allergen statement was verified, even if the list is empty
+  netQuantity        String?   // e.g. "16 oz (454 g)"
+  manufacturer       String?
+  importerName       String?
+  countryOfOrigin    String?
+  caffeineMg         Int?      // per serving
+  caffeineDeclared   Boolean   @default(false) // true = a caffeine statement exists (0 mg is a valid statement)
+  ageRestriction     Int?      // minimum purchaser age (e.g. 18, 21); null = none
+  ageReviewed        Boolean   @default(false) // owner or import decided the age flag
+  supplementFacts    Json?     // { servingSize, servingsPerContainer, rows: [{ name, amount, dailyValue }] } (Supplement/Nutrition Facts)
+  factsPanelUrl      String?   // image of the facts panel, alternative to supplementFacts
+  disclaimerText     String?   // FDA-style supplement disclaimer, shown on the product page
+  prop65Warning      String?   // California Proposition 65 warning text, when the owner has determined one applies
+  safetyWarnings     String?
+  directions         String?
+  upc                String?   // GTIN digits only
+  brandKey           String?   // normalised brand for recall matching
+  taxCode            String?   // Stripe product tax code (txcd_########); null = account default
+  quarantinedAt      DateTime?
+  quarantineReason   String?
+  complianceCases    ComplianceCase[]
+  complianceOverrides ComplianceOverride[]
+  recallMatches      RecallMatch[]
   // Generated column (title, brand, description), maintained by Postgres. Defined in migration
   // 20261207100000_fulltext_search. Read and matched only via raw SQL in storefront/search.ts.
   // Known Prisma limit: migrate diff also proposes "ALTER COLUMN searchVector DROP DEFAULT", which Postgres
@@ -112,6 +146,9 @@ model Product {
   searchVector    Unsupported("tsvector")?
 
   @@index([categoryId, published])
+  @@index([complianceStatus])
+  @@index([brandKey])
+  @@index([upc])
   @@index([trendScore])
   @@index([searchVector(ops: raw("tsvector_ops"))], type: Gin)
 }
@@ -137,15 +174,16 @@ model Variant {
 
 // One supplier's offer for a canonical product
 model SupplierListing {
-  id              String            @id @default(cuid())
-  supplierId      String
-  supplier        Supplier          @relation(fields: [supplierId], references: [id])
-  productId       String
-  product         Product           @relation(fields: [productId], references: [id], onDelete: Cascade)
-  externalId      String // supplier's product id
-  status          ListingStatus     @default(PENDING)
-  costCents       Int               @default(0) // cheapest verified landed cost
-  shippingCents   Int               @default(0)
+  id             String        @id @default(cuid())
+  supplierId     String
+  supplier       Supplier      @relation(fields: [supplierId], references: [id])
+  productId      String
+  product        Product       @relation(fields: [productId], references: [id], onDelete: Cascade)
+  externalId     String        // supplier's product id
+  supplierCategory String?     // raw category string from the supplier, used by the category mapping queue
+  status         ListingStatus @default(PENDING)
+  costCents      Int           @default(0) // cheapest verified landed cost
+  shippingCents  Int           @default(0)
   deliveryDaysMin Int?
   deliveryDaysMax Int?
   lastCheckedAt   DateTime?
@@ -700,6 +738,118 @@ model SupportMessage {
   createdAt DateTime      @default(now())
 
   @@index([ticketId, createdAt])
+}
+
+// ---------------------------------------------------------------------------------------------------------
+// Compliance. Engineering controls only: nothing here is legal advice (see docs/compliance/OWNER_LEGAL_REVIEW.md).
+// ---------------------------------------------------------------------------------------------------------
+
+// Maps one supplier's category string to a taxonomy category. categoryId null + ignored false = the "unmapped queue".
+model CategoryMapping {
+  id           String    @id @default(cuid())
+  supplierCode String
+  sourceKey    String    // normalised supplier category (lowercase, alphanumerics and single spaces)
+  sourceLabel  String    // first raw spelling seen
+  categoryId   String?
+  category     Category? @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  ignored      Boolean   @default(false) // owner decided never to import this supplier category
+  seenCount    Int       @default(1)
+  sampleTitle  String?
+  mappedBy     String?
+  mappedAt     DateTime?
+  firstSeenAt  DateTime  @default(now())
+  lastSeenAt   DateTime  @default(now())
+
+  @@unique([supplierCode, sourceKey])
+  @@index([categoryId])
+}
+
+// Admin review queue. One row per (product, kind); re-opened when the evaluation fails again.
+model ComplianceCase {
+  id         String    @id @default(cuid())
+  productId  String
+  product    Product   @relation(fields: [productId], references: [id], onDelete: Cascade)
+  kind       String    // INGESTIBLE | NEVER_SELL | RECALL | CATEGORY
+  status     String    @default("OPEN") // OPEN | RESOLVED | DISMISSED
+  reasons    Json      // [{ code, message, severity? }]
+  openedAt   DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+  resolvedAt DateTime?
+  resolvedBy String?
+  note       String?
+
+  @@unique([productId, kind])
+  @@index([status, kind])
+}
+
+// Owner override of a REVIEW-severity never-sell rule for one product. HARD rules can never be overridden.
+model ComplianceOverride {
+  id        String    @id @default(cuid())
+  productId String
+  product   Product   @relation(fields: [productId], references: [id], onDelete: Cascade)
+  ruleId    String
+  reason    String
+  actor     String
+  createdAt DateTime  @default(now())
+  revokedAt DateTime?
+  revokedBy String?
+
+  @@index([productId, ruleId])
+  @@index([createdAt])
+}
+
+// A regulator recall or enforcement record, normalised from openFDA or CPSC. Unique per (source, externalId).
+model RecallNotice {
+  id          String   @id @default(cuid())
+  source      String   // OPENFDA_FOOD | OPENFDA_DRUG | OPENFDA_DEVICE | CPSC
+  externalId  String   // FDA recall_number or CPSC RecallNumber
+  title       String
+  firm        String?  // recalling firm, manufacturer or importer
+  productText String   // product description(s) used for matching
+  reason      String   @default("")
+  classification String? // FDA class
+  status      String?  // FDA status (Ongoing, Completed, Terminated, ...); null for CPSC
+  upcs        String[] @default([])
+  url         String?
+  recalledAt  DateTime?
+  raw         Json?
+  firstSeenAt DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  matches     RecallMatch[]
+
+  @@unique([source, externalId])
+  @@index([recalledAt])
+}
+
+model RecallMatch {
+  id         String       @id @default(cuid())
+  noticeId   String
+  notice     RecallNotice @relation(fields: [noticeId], references: [id], onDelete: Cascade)
+  productId  String
+  product    Product      @relation(fields: [productId], references: [id], onDelete: Cascade)
+  confidence String       // HIGH | MEDIUM | LOW
+  matchedOn  String[]     // UPC | BRAND | TITLE
+  status     String       // QUARANTINED | POSSIBLE | DISMISSED | CONFIRMED
+  note       String?
+  createdAt  DateTime     @default(now())
+  resolvedAt DateTime?
+  resolvedBy String?
+
+  @@unique([noticeId, productId])
+  @@index([status])
+}
+
+// Messages for the owner. Shown on the admin overview and the Compliance page until marked read.
+model ComplianceNotice {
+  id        String    @id @default(cuid())
+  kind      String    // RECALL_QUARANTINE | RECALL_POSSIBLE | RECALL_FEED_ERROR | REVIEW_QUEUE
+  title     String
+  body      String    @default("")
+  link      String?
+  createdAt DateTime  @default(now())
+  readAt    DateTime?
+
+  @@index([readAt, createdAt])
 }
 
 // ---- Automation runtime ----

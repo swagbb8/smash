@@ -19,7 +19,25 @@ export interface SupplierVariantDetail {
   weightGrams?: number;
 }
 
+/** Product-safety data a supplier may provide. Undefined means unknown; a product that needs a field and lacks it is held. */
+export interface SupplierCompliance {
+  ingredients?: string;
+  allergens?: string[];          // [] = supplier states no allergens
+  netQuantity?: string;
+  manufacturer?: string;
+  importerName?: string;
+  caffeineMg?: number | null;    // per serving; 0 is a valid statement
+  ageRestriction?: number | null; // null = supplier states none
+  supplementFacts?: { servingSize?: string; servingsPerContainer?: string; rows: { name: string; amount: string; dailyValue?: string }[] };
+  factsPanelUrl?: string;
+  prop65Warning?: string;
+  safetyWarnings?: string;
+  directions?: string;
+  upc?: string;
+}
+
 export interface SupplierProductDetail extends SupplierProductSummary {
+  compliance?: SupplierCompliance;
   description: string;
   variants: SupplierVariantDetail[];
   originCountry?: string;
