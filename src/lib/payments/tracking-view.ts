@@ -59,5 +59,6 @@ export const ORDER_STATUS_TEXT: Record<string, string> = {
   PARTIALLY_REFUNDED: "partially refunded",
   REFUNDED: "refunded",
   FAILED: "payment not completed",
+  EXPIRED: "checkout expired",
   CANCELLED: "cancelled",
 };

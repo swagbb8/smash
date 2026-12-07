@@ -59,7 +59,7 @@ CREATE TABLE "SupportPolicy" (
     "returnAddress" TEXT NOT NULL DEFAULT '',
     "returnInstructions" TEXT NOT NULL DEFAULT '',
     "autoCancelBeforeShipment" BOOLEAN NOT NULL DEFAULT true,
-    "allowPreShipPartialRefund" BOOLEAN NOT NULL DEFAULT true,
+    "allowPreShipPartialRefund" BOOLEAN NOT NULL DEFAULT false,
     "autoRefundOnSupplierCancel" BOOLEAN NOT NULL DEFAULT false,
     "updatedAt" TIMESTAMP(3) NOT NULL,
 

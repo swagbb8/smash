@@ -558,7 +558,7 @@ model SupportPolicy {
   returnAddress               String   @default("")
   returnInstructions          String   @default("")
   autoCancelBeforeShipment    Boolean  @default(true)
-  allowPreShipPartialRefund   Boolean  @default(true)
+  allowPreShipPartialRefund   Boolean  @default(false)
   autoRefundOnSupplierCancel  Boolean  @default(false)
   updatedAt                   DateTime @updatedAt
 }

@@ -1,6 +1,7 @@
 import type { PrismaClient } from "@prisma/client";
 import type Stripe from "stripe";
-import { REFUNDABLE_STATUSES, transitionOrder, canTransition } from "./order-state";
+import { CANCELLABLE_STATUSES, REFUNDABLE_STATUSES, transitionOrder, canTransition } from "./order-state";
+import { getSupportPolicy } from "../support/policy";
 
 export class RefundError extends Error {
   constructor(message: string) {
@@ -22,7 +23,21 @@ export interface IssueRefundInput {
   mode: "test" | "live" | "none";
   /** Resolved only after the mode check, so a live client is never even constructed for a refused refund. */
   gateway: () => RefundGateway;
+  /** What triggered the refund. Recorded on the Refund row so reports can tell them apart. */
+  source?: RefundSource;
+  sourceId?: string;
 }
+
+/** A Stripe failure that does not prove the refund was refused (timeout, 5xx, dropped connection). */
+export function isAmbiguousStripeError(e: unknown): boolean {
+  const err = e as { type?: string; statusCode?: number; code?: string; name?: string } | null;
+  if (!err) return false;
+  if (err.type === "StripeConnectionError" || err.type === "StripeAPIError" || err.name === "StripeConnectionError") return true;
+  if (typeof err.statusCode === "number" && err.statusCode >= 500) return true;
+  return typeof err.code === "string" && ["ECONNRESET", "ETIMEDOUT", "ECONNABORTED", "EPIPE"].includes(err.code);
+}
+
+export type RefundSource = "MANUAL" | "CANCELLATION" | "RETURN";
 
 export interface IssueRefundResult {
   refundId: string;
@@ -46,20 +61,28 @@ export async function issueRefund(db: PrismaClient, input: IssueRefundInput): Pr
   const order = await db.order.findUnique({ where: { id: input.orderId } });
   if (!order) throw new RefundError("order not found");
   if (!order.stripePaymentIntent) throw new RefundError("order has no Stripe payment intent, so it cannot be refunded here");
-  if (!REFUNDABLE_STATUSES.includes(order.status)) throw new RefundError(`order is ${order.status.replace(/_/g, " ").toLowerCase()}; refunds need a shipped order`);
+  // Which statuses may take this refund. Shipped states always can. A CANCELLED order can be refunded up to what is
+  // still unrefunded. Before shipment only a PARTIAL refund is allowed, and only when the owner policy opts in:
+  // returning everything before shipment is a cancellation, which also stops the supplier order.
+  const preShip = (CANCELLABLE_STATUSES as readonly string[]).includes(order.status);
+  const policy = await getSupportPolicy(db);
+  const allowedStatuses: string[] = [...REFUNDABLE_STATUSES, "CANCELLED", ...(policy.allowPreShipPartialRefund ? CANCELLABLE_STATUSES : [])];
+  if (!allowedStatuses.includes(order.status)) throw new RefundError(`order is ${order.status.replace(/_/g, " ").toLowerCase()}; refunds need a shipped order`);
   const remaining = order.totalCents - order.refundedCents;
   if (input.amountCents > remaining) throw new RefundError(`refund would exceed the paid total: $${(remaining / 100).toFixed(2)} remains`);
+  if (preShip && input.amountCents >= remaining) throw new RefundError("a full refund before shipment must be a cancellation, so the supplier order is stopped too");
+  const source = input.source ?? "MANUAL";
 
-  // Step 1: reserve. The WHERE clause re-checks the limit inside the database.
+  // Step 1: reserve. The WHERE clause re-checks the limit and the status inside the database.
   const reserved = await db.$transaction(async (tx) => {
     const n = await tx.$executeRaw`
       UPDATE "Order" SET "refundedCents" = "refundedCents" + ${input.amountCents}
       WHERE id = ${input.orderId}
-        AND "refundedCents" + ${input.amountCents} <= "totalCents"
-        AND status::text IN ('PARTIALLY_SHIPPED', 'SHIPPED', 'DELIVERED', 'PARTIALLY_REFUNDED')`;
+        AND "refundedCents" + ${input.amountCents} <= "totalCents" - (CASE WHEN status::text = ANY(${[...CANCELLABLE_STATUSES]}::text[]) THEN 1 ELSE 0 END)
+        AND status::text = ANY(${allowedStatuses}::text[])`;
     if (n !== 1) throw new RefundError("refund would exceed the paid total, or the order changed; reload and try again");
     const refund = await tx.refund.create({
-      data: { orderId: order.id, amountCents: input.amountCents, reason: input.reason || null, status: "PENDING" },
+      data: { orderId: order.id, amountCents: input.amountCents, reason: input.reason || null, status: "PENDING", source, sourceId: input.sourceId ?? null },
     });
     await tx.orderEvent.create({ data: { orderId: order.id, type: "REFUND_PENDING", message: `refund of ${input.amountCents} cents reserved: ${input.reason || "no reason given"}` } });
     return refund;
@@ -73,43 +96,75 @@ export async function issueRefund(db: PrismaClient, input: IssueRefundInput): Pr
         payment_intent: order.stripePaymentIntent,
         amount: input.amountCents,
         reason: "requested_by_customer",
-        metadata: { order_number: order.number },
+        metadata: { order_number: order.number, refund_id: reserved.id },
       },
       { idempotencyKey: `refund_${reserved.id}` },
     );
   } catch (e) {
     const msg = (e as Error).message.slice(0, 500);
-    await db.$transaction(async (tx) => {
-      await tx.refund.update({ where: { id: reserved.id }, data: { status: "FAILED", error: msg } });
-      await tx.order.update({ where: { id: order.id }, data: { refundedCents: { decrement: input.amountCents } } });
-      await tx.orderEvent.create({ data: { orderId: order.id, type: "REFUND_FAILED", message: `refund of ${input.amountCents} cents refused: ${msg}` } });
-    });
+    if (isAmbiguousStripeError(e)) {
+      // Stripe may have processed it. Keep the reservation and the PENDING row; reconcilePendingRefunds settles it.
+      await db.refund.update({ where: { id: reserved.id }, data: { error: msg } });
+      await db.orderEvent.create({ data: { orderId: order.id, type: "REFUND_PENDING", message: `refund of ${input.amountCents} cents is unconfirmed (${msg}); it will be reconciled with Stripe` } });
+      throw new RefundError(`Stripe did not confirm the refund (${msg}). It stays reserved and will be reconciled automatically.`);
+    }
+    await releaseFailedRefund(db, reserved.id, order.id, input.amountCents, msg);
     throw new RefundError(`Stripe did not accept the refund: ${msg}`);
   }
 
-  // Step 3: record success. The refund row and its event always commit, even if the status move below is refused.
+  // Step 3: record success.
+  return finalizeRefundSuccess(db, { id: reserved.id, orderId: order.id, amountCents: input.amountCents, reason: input.reason }, stripeRefund.id);
+}
+
+/** Marks a reserved refund FAILED and gives its cents back. Only call when Stripe definitely did not create the refund. */
+export async function releaseFailedRefund(db: PrismaClient, refundId: string, orderId: string, amountCents: number, msg: string): Promise<void> {
   await db.$transaction(async (tx) => {
-    await tx.refund.update({ where: { id: reserved.id }, data: { status: "SUCCEEDED", stripeRefundId: stripeRefund.id } });
-    await tx.orderEvent.create({ data: { orderId: order.id, type: "REFUND", message: `refunded ${input.amountCents} cents (${stripeRefund.id}): ${input.reason || "no reason given"}` } });
+    const n = await tx.refund.updateMany({ where: { id: refundId, status: "PENDING" }, data: { status: "FAILED", error: msg } });
+    if (n.count !== 1) return; // already settled by another writer; never release twice
+    await tx.order.update({ where: { id: orderId }, data: { refundedCents: { decrement: amountCents } } });
+    await tx.orderEvent.create({ data: { orderId, type: "REFUND_FAILED", message: `refund of ${amountCents} cents refused: ${msg}` } });
   });
-  const after = await db.order.findUniqueOrThrow({ where: { id: order.id } });
-  const target = after.refundedCents >= after.totalCents ? "REFUNDED" : "PARTIALLY_REFUNDED";
-  if (after.status !== target && canTransition(after.status, target)) {
-    await transitionOrder(db, order.id, target);
-  } else if (after.status !== target && after.status !== "PARTIALLY_REFUNDED" && after.status !== "REFUNDED") {
-    // A refund landed but the order is in a state the table does not allow it to reach. Surface it.
-    await db.orderEvent.create({ data: { orderId: order.id, type: "ATTENTION", message: `refund succeeded but status is ${after.status}; review the order` } });
+}
+
+/**
+ * Settles a PENDING refund as SUCCEEDED, then moves the order status when the table allows it. Idempotent:
+ * only the writer that flips PENDING to SUCCEEDED records the event, so a replay changes nothing.
+ */
+export async function finalizeRefundSuccess(
+  db: PrismaClient,
+  refund: { id: string; orderId: string; amountCents: number; reason?: string | null },
+  stripeRefundId: string,
+): Promise<IssueRefundResult> {
+  const flipped = await db.$transaction(async (tx) => {
+    const n = await tx.refund.updateMany({ where: { id: refund.id, status: "PENDING" }, data: { status: "SUCCEEDED", stripeRefundId, error: null } });
+    if (n.count === 1) {
+      await tx.orderEvent.create({ data: { orderId: refund.orderId, type: "REFUND", message: `refunded ${refund.amountCents} cents (${stripeRefundId}): ${refund.reason || "no reason given"}` } });
+    }
+    return n.count === 1;
+  });
+  const after = await db.order.findUniqueOrThrow({ where: { id: refund.orderId } });
+  if (flipped) {
+    const target = after.refundedCents >= after.totalCents ? "REFUNDED" : "PARTIALLY_REFUNDED";
+    const inert = after.status === "CANCELLED" || (CANCELLABLE_STATUSES as readonly string[]).includes(after.status); // cancelled or not yet shipped: status stays
+    if (inert) {
+      // nothing to move
+    } else if (after.status !== target && canTransition(after.status, target)) {
+      await transitionOrder(db, refund.orderId, target);
+    } else if (after.status !== target && after.status !== "PARTIALLY_REFUNDED" && after.status !== "REFUNDED") {
+      // A refund landed but the order is in a state the table does not allow it to reach. Surface it.
+      await db.orderEvent.create({ data: { orderId: refund.orderId, type: "ATTENTION", message: `refund succeeded but status is ${after.status}; review the order` } });
+    }
   }
-  const final = await db.order.findUniqueOrThrow({ where: { id: order.id }, select: { status: true, refundedCents: true, totalCents: true } });
+  const final = await db.order.findUniqueOrThrow({ where: { id: refund.orderId }, select: { status: true, refundedCents: true, totalCents: true } });
+  const row = await db.refund.findUniqueOrThrow({ where: { id: refund.id }, select: { stripeRefundId: true } });
   return {
-    refundId: reserved.id,
-    stripeRefundId: stripeRefund.id,
+    refundId: refund.id,
+    stripeRefundId: row.stripeRefundId ?? stripeRefundId,
     orderStatus: final.status,
     refundedCents: final.refundedCents,
     remainingCents: final.totalCents - final.refundedCents,
   };
 }
-
 
 /** Refund amounts are whole cents above zero. NaN, fractions and negatives are refused. */
 export function refundAmountProblem(amountCents: number): string | null {

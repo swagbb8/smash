@@ -176,13 +176,14 @@ async function upsertDetail(
       const sku = `SM-${supplierId.slice(-4)}-${v.externalVariantId}`.toUpperCase().replace(/[^A-Z0-9-]/g, "");
       const variant = await tx.variant.upsert({
         where: { sku },
-        update: { priceCents: retailCents, available: published && v.stock > 0, optionLabel: v.optionLabel },
+        update: { priceCents: retailCents, available: published && v.stock > 0, optionLabel: v.optionLabel, ...(v.weightGrams && v.weightGrams > 0 ? { weightGrams: Math.round(v.weightGrams) } : {}) },
         create: {
           productId: product.id,
           sku,
           optionLabel: v.optionLabel,
           priceCents: retailCents,
           available: published && v.stock > 0,
+          weightGrams: v.weightGrams && v.weightGrams > 0 ? Math.round(v.weightGrams) : null,
         },
       });
       await tx.supplierVariant.upsert({
