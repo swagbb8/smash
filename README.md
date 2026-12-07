@@ -105,6 +105,8 @@ prisma/schema.prisma         PostgreSQL schema (products, variants, listings, or
 
 ## Deployment (not done)
 
+Full runbook, cost plan, backups and monitoring: `docs/deploy/` (COST_PLAN.md, DEPLOY.md, BACKUPS.md, MONITORING.md). Guided owner setup: `/admin/setup`. Health: `/api/health`, `/api/ready`. Production boot refuses unsafe configuration (live Stripe key without `ALLOW_LIVE_STRIPE=true`, missing `SECRETS_KEY`, weak admin password). The short list below predates that.
+
 Do not deploy until you have reviewed the test-mode flow end to end.
 
 1. Create a hosted PostgreSQL database and set `DATABASE_URL`.
