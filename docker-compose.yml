@@ -1,0 +1,96 @@
+# SMASH on one machine: web + worker + PostgreSQL (+ optional scheduled backups).
+#   cp .env.example .env     # then fill it in; compose reads it for the ${...} values below
+#   docker compose up -d --build
+#   docker compose --profile backup up -d     # adds nightly backups into ./backups
+# Not run by the author of this file (no Docker daemon was available there); `docker compose config` was used to validate syntax.
+name: smash
+
+x-app-env: &app-env
+  NODE_ENV: production
+  DATABASE_URL: postgresql://smash:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@db:5432/smash?schema=public
+  SECRETS_KEY: ${SECRETS_KEY:?set SECRETS_KEY in .env}
+  ADMIN_PASSWORD: ${ADMIN_PASSWORD:?set ADMIN_PASSWORD in .env}
+  CRON_SECRET: ${CRON_SECRET:-}
+  STORE_MODE: ${STORE_MODE:-production}
+  NEXT_PUBLIC_SITE_URL: ${NEXT_PUBLIC_SITE_URL:-}
+  STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
+  STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
+  ALLOW_LIVE_STRIPE: ${ALLOW_LIVE_STRIPE:-}
+  EMAIL_PROVIDER: ${EMAIL_PROVIDER:-}
+  EMAIL_API_KEY: ${EMAIL_API_KEY:-}
+  EMAIL_FROM: ${EMAIL_FROM:-}
+  ERROR_WEBHOOK_URL: ${ERROR_WEBHOOK_URL:-}
+  HEALTHCHECK_WORKER_URL: ${HEALTHCHECK_WORKER_URL:-}
+  LOG_LEVEL: ${LOG_LEVEL:-info}
+
+services:
+  db:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: smash
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: smash
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U smash -d smash"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    # Not published to the host: only the other services can reach it.
+
+  migrate:
+    build: &build
+      context: .
+      args:
+        NEXT_PUBLIC_SITE_URL: ${NEXT_PUBLIC_SITE_URL:-}
+        NEXT_PUBLIC_BRAND_NAME: ${NEXT_PUBLIC_BRAND_NAME:-SMASH}
+        NEXT_PUBLIC_SUPPORT_EMAIL: ${NEXT_PUBLIC_SUPPORT_EMAIL:-}
+    image: smash:local
+    command: ["npx", "prisma", "migrate", "deploy"]
+    environment: *app-env
+    depends_on:
+      db: { condition: service_healthy }
+    restart: "no"
+
+  web:
+    build: *build
+    image: smash:local
+    restart: unless-stopped
+    environment: { <<: *app-env, SERVICE_NAME: web }
+    ports: ["127.0.0.1:3000:3000"] # put a TLS reverse proxy (Caddy, nginx, Cloudflare Tunnel) in front
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:3000/api/ready"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 40s
+
+  worker:
+    image: smash:local
+    restart: unless-stopped
+    command: ["npx", "tsx", "scripts/worker.ts"]
+    environment: { <<: *app-env, SERVICE_NAME: worker }
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+    stop_grace_period: 70s # the worker waits up to 60 s for running jobs on SIGTERM
+
+  backup:
+    profiles: ["backup"]
+    image: smash:local
+    restart: unless-stopped
+    entrypoint: ["bash", "-c", "while true; do scripts/backup.sh || true; sleep 86400; done"]
+    environment:
+      DATABASE_URL: postgresql://smash:${POSTGRES_PASSWORD}@db:5432/smash?schema=public
+      BACKUP_DIR: /backups
+      BACKUP_ENCRYPT_PASSPHRASE_FILE: ${BACKUP_ENCRYPT_PASSPHRASE_FILE:-}
+      BACKUP_UPLOAD_CMD: ${BACKUP_UPLOAD_CMD:-}
+      HEALTHCHECK_BACKUP_URL: ${HEALTHCHECK_BACKUP_URL:-}
+    volumes: ["./backups:/backups"]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+
+volumes:
+  pgdata:

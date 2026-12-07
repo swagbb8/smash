@@ -14,6 +14,9 @@ export async function register() {
     for (const w of report.warnings) logger.warn(w.message, { code: w.code, kind: "config" });
   } catch (e) {
     logger.error((e as Error).message, { kind: "config", fatal: true });
+    // Next would otherwise keep a listening process that answers every request with 500. Exit so the supervisor
+    // (systemd, Docker, Fly) reports a failed start instead of a zombie.
+    (await import("./lib/ops/exit")).exitSoon();
     throw e;
   }
   const { applyStoredIntegrations } = await import("./lib/ops/stored-config");

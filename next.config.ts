@@ -22,8 +22,6 @@ const CONTENT_SECURITY_POLICY = [
 ].join("; ");
 
 const nextConfig: NextConfig = {
-  // Docker image: self-contained server output. Off by default so Netlify's adapter builds normally.
-  ...(process.env.BUILD_STANDALONE === "1" ? { output: "standalone" as const } : {}),
   // Commerce pages are per-visitor (cart, wishlist, admin) and read the DB, so they render dynamically.
   cacheComponents: false,
   poweredByHeader: false,
