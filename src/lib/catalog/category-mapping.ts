@@ -1,4 +1,5 @@
 import type { PrismaClient } from "@prisma/client";
+import { refreshProductCompliance } from "../compliance/evaluate";
 import { seedTaxonomy } from "./seed-taxonomy";
 import { builtinCategorySlug, normaliseCategoryKey, kindForSlug, type IngestibleKind } from "./taxonomy";
 
@@ -71,7 +72,21 @@ export async function setCategoryMapping(
     : { ignored: false, categoryId: (await db.category.findUniqueOrThrow({ where: { id: target.categoryId } })).id, mappedBy: actor, mappedAt: new Date() };
   const updated = await db.categoryMapping.update({ where: { id: row.id }, data });
   await db.auditLog.create({ data: { actor, action: "category.map", detail: { supplierCode: row.supplierCode, source: row.sourceLabel, ...("ignore" in target ? { ignored: true } : { categoryId: target.categoryId }) } } });
-  return updated;
+  // Products already imported under this supplier category get the new category and are re-evaluated.
+  let reevaluated = 0;
+  if (!("ignore" in target)) {
+    const listings = await db.supplierListing.findMany({
+      where: { supplier: { code: row.supplierCode }, supplierCategory: { not: null }, product: { categoryId: null } },
+      select: { productId: true, supplierCategory: true },
+    });
+    const ids = new Set(listings.filter((l) => normaliseCategoryKey(l.supplierCategory ?? "") === row.sourceKey || (row.sourceKey === "(none)" && !(l.supplierCategory ?? "").trim())).map((l) => l.productId));
+    for (const id of ids) {
+      await db.product.update({ where: { id }, data: { categoryId: target.categoryId, ingestibleKind: null } });
+      await refreshProductCompliance(db, id);
+      reevaluated++;
+    }
+  }
+  return { ...updated, reevaluated };
 }
 
 export async function unmappedQueue(db: PrismaClient) {
