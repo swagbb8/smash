@@ -2,19 +2,25 @@
 // or the owner's computer. Uses the same import pipeline as the store: compliance gate, profit and delivery rules,
 // duplicate merging, the owner's daily new-product limit, and resumable cursors (a stopped run continues next time).
 //
-// Needs: DATABASE_URL (direct Postgres URL) and the supplier keys as environment variables (CJ_API_KEY).
+// Needs: DATABASE_URL (direct Postgres URL), plus either the supplier keys as environment variables (CJ_API_KEY)
+// or SECRETS_KEY, which unlocks the keys already saved in the store's Connections page.
 // IMPORT_BUDGET_MIN limits the run time (default 330 minutes, inside GitHub's 6-hour job limit).
 import { PrismaClient } from "@prisma/client";
 import { buildSupplier } from "../src/lib/supplier/registry";
 import { importFromSupplier } from "../src/lib/automation/import";
 import { syncSupplierInventory } from "../src/lib/automation/sync";
 import { DISCOVERY_KEYWORDS } from "../src/lib/automation/discovery-keywords";
+import { applyStoredIntegrations } from "../src/lib/ops/stored-config";
 
 async function main() {
   const db = new PrismaClient();
   const budgetMs = Number(process.env.IMPORT_BUDGET_MIN ?? 330) * 60_000;
   const started = Date.now();
   const deadline = started + budgetMs;
+  if (process.env.SECRETS_KEY) {
+    const applied = await applyStoredIntegrations(db).catch((e: Error) => { console.log("stored keys not loaded:", e.message); return []; });
+    console.log(`stored connections loaded: ${applied.length}`);
+  }
   const codes = (process.env.IMPORT_SUPPLIERS ?? "cj").split(",").map((s) => s.trim()).filter(Boolean);
 
   for (const code of codes) {

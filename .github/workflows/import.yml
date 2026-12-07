@@ -1,7 +1,7 @@
 # Daily catalogue import for SMASH, on GitHub's free runners (free for public repos).
 # It runs without Claude or the owner's computer. Secrets (Settings > Secrets and variables > Actions):
 #   DATABASE_URL  direct Postgres URL of the store database (Neon: the connection string without "-pooler")
-#   CJ_API_KEY    CJdropshipping API key
+#   CJ_API_KEY    CJdropshipping API key (or instead SECRETS_KEY, the store's key that unlocks saved connections)
 # Optional repository variables: IMPORT_BUDGET_MIN (default 330), CJ_REQUESTS_PER_SECOND (default 1).
 name: Catalogue import
 
@@ -33,6 +33,7 @@ jobs:
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           CJ_API_KEY: ${{ secrets.CJ_API_KEY }}
+          SECRETS_KEY: ${{ secrets.SECRETS_KEY }}
           CJ_REQUESTS_PER_SECOND: ${{ vars.CJ_REQUESTS_PER_SECOND || '1' }}
           IMPORT_BUDGET_MIN: ${{ vars.IMPORT_BUDGET_MIN || '330' }}
         run: npx tsx scripts/actions-import.ts
