@@ -69,6 +69,14 @@ export interface SupplierTracking {
   updatedAt?: string;
 }
 
+/** One page of a full-catalogue walk. `nextCursor` is opaque to callers and safe to persist for resuming. */
+export interface CatalogPage {
+  items: SupplierProductDetail[];
+  nextCursor: string | null;       // null = end of catalogue
+}
+
+export interface ConnectionProbe { ok: boolean; message: string }
+
 export interface SupplierAdapter {
   readonly code: string;          // stable id, e.g. "cj"
   readonly name: string;
@@ -82,6 +90,14 @@ export interface SupplierAdapter {
   createOrder(req: SupplierOrderRequest): Promise<SupplierOrderResult>;
   getTracking(externalOrderId: string): Promise<SupplierTracking | null>;
   cancelOrder(externalOrderId: string): Promise<void>;
+
+  /**
+   * Optional: walk the whole catalogue, full detail per item, no per-product round trips.
+   * The cursor is persisted by the importer, so an interrupted run resumes where it stopped.
+   */
+  listCatalogPage?(cursor: string | null, pageSize: number): Promise<CatalogPage>;
+  /** Optional: one cheap authenticated read-only call that proves the credentials work. Must never create or charge anything. */
+  probeConnection?(): Promise<ConnectionProbe>;
 }
 
 export class SupplierError extends Error {
