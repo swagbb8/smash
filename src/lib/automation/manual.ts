@@ -6,7 +6,8 @@ import { syncTracking } from "./fulfillment";
 import { withRateBudget } from "./rate";
 import { runLeased, newOwnerId } from "./jobs";
 
-export const MANUAL_KEYWORDS = ["", "clothing", "electronics", "pet", "home", "tools", "beauty", "kitchen", "car"];
+import { DISCOVERY_KEYWORDS } from "./discovery-keywords";
+export const MANUAL_KEYWORDS = DISCOVERY_KEYWORDS;
 
 /**
  * Owner-run supplier operation from the admin. It goes through the same safety rails as automation:

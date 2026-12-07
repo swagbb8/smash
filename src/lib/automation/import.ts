@@ -60,6 +60,11 @@ const stopsImport = (e: unknown) => e instanceof RateBudgetError || e instanceof
  * here, so the rules apply everywhere: a suspended supplier is not imported, the owner's daily new-product limit
  * is enforced (sandbox MOCK suppliers excepted), and progress is recorded for the import ETA.
  */
+const FREIGHT_CACHE = new Map<string, { costCents: number; maxDays?: number; at: number }>();
+const FREIGHT_CACHE_MS = 6 * 3600_000;
+/** Test hook: forget cached freight quotes. */
+export function clearFreightCache() { FREIGHT_CACHE.clear(); }
+
 export async function importFromSupplier(db: PrismaClient, adapter: SupplierAdapter, opts: ImportOptions = {}): Promise<ImportReport> {
   const row = await db.supplier.findUnique({ where: { code: adapter.code }, include: { reliability: true } });
   if (row?.reliability?.suspendedAt) {
@@ -240,14 +245,27 @@ async function upsertDetail(
   let shippingCents = 0;
   let maxDays: number | undefined;
   try {
-    const quotes = await adapter.getFreight({
-      destinationCountry: "US",
-      items: [{ externalVariantId: cheapest.externalVariantId, quantity: 1 }],
-    });
-    const q = quotes.sort((a, b) => a.costCents - b.costCents)[0];
-    if (q) {
-      shippingCents = q.costCents;
-      maxDays = q.maxDays;
+    // Freight for parcel suppliers depends on weight, so a quote is reused for the same supplier and 50 g weight band
+    // for 6 hours. That halves the API calls per product (CJ's daily allowance is counted per call).
+    const band = cheapest.weightGrams && cheapest.weightGrams > 0 ? Math.ceil(cheapest.weightGrams / 50) : null;
+    // Only for suppliers that declare their parcel freight is priced by weight alone (CJ).
+    const byWeight = (adapter as { freightPricedByWeight?: boolean }).freightPricedByWeight === true;
+    const cacheKey = byWeight && band !== null ? `${adapter.code}:${band}` : null;
+    const cached = cacheKey ? FREIGHT_CACHE.get(cacheKey) : undefined;
+    if (cached && Date.now() - cached.at < FREIGHT_CACHE_MS) {
+      shippingCents = cached.costCents;
+      maxDays = cached.maxDays;
+    } else {
+      const quotes = await adapter.getFreight({
+        destinationCountry: "US",
+        items: [{ externalVariantId: cheapest.externalVariantId, quantity: 1 }],
+      });
+      const q = quotes.sort((a, b) => a.costCents - b.costCents)[0];
+      if (q) {
+        shippingCents = q.costCents;
+        maxDays = q.maxDays;
+        if (cacheKey) FREIGHT_CACHE.set(cacheKey, { costCents: q.costCents, maxDays: q.maxDays, at: Date.now() });
+      }
     }
   } catch (e) {
     if (e instanceof RateBudgetError) throw e; // not a missing quote: the caller stops and retries later

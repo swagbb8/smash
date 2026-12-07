@@ -1,0 +1,38 @@
+# Daily catalogue import for SMASH, on GitHub's free runners (free for public repos).
+# It runs without Claude or the owner's computer. Secrets (Settings > Secrets and variables > Actions):
+#   DATABASE_URL  direct Postgres URL of the store database (Neon: the connection string without "-pooler")
+#   CJ_API_KEY    CJdropshipping API key
+# Optional repository variables: IMPORT_BUDGET_MIN (default 330), CJ_REQUESTS_PER_SECOND (default 1).
+name: Catalogue import
+
+on:
+  schedule:
+    - cron: "17 7 * * *"   # once a day, 07:17 UTC (1:17 am Chicago); CJ's API allowance resets daily
+  workflow_dispatch: {}      # "Run workflow" button for a manual run
+
+concurrency:
+  group: catalogue-import
+  cancel-in-progress: false  # never run two imports at once; the next one waits
+
+permissions:
+  contents: read
+
+jobs:
+  import:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: npx prisma generate
+      - name: Import and refresh
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          CJ_API_KEY: ${{ secrets.CJ_API_KEY }}
+          CJ_REQUESTS_PER_SECOND: ${{ vars.CJ_REQUESTS_PER_SECOND || '1' }}
+          IMPORT_BUDGET_MIN: ${{ vars.IMPORT_BUDGET_MIN || '330' }}
+        run: npx tsx scripts/actions-import.ts

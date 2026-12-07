@@ -30,6 +30,8 @@ export class CJAdapter implements SupplierAdapter {
   // CJ offers blind/neutral shipping via its own packing products; confirm per product with the
   // "shopMethod" / packaging flags before listing. Kept false until verified on a live account.
   readonly supportsNeutralPackaging = false;
+  // CJ parcel freight from its warehouses is priced by weight, so imports can reuse a quote per weight band.
+  readonly freightPricedByWeight = true;
 
   constructor(private readonly client: CJClient, private readonly countryCode = "US") {}
 

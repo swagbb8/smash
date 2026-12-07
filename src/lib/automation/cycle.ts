@@ -1,6 +1,7 @@
 import { db } from "../db";
 import { getActiveAdapters, getControls } from "../runtime";
 import { importFromSupplier } from "./import";
+import { DISCOVERY_KEYWORDS } from "./discovery-keywords";
 import { syncSupplierInventory } from "./sync";
 import { repriceCatalog } from "./reprice";
 import { submitOrderToSuppliers, retryDueSupplierOrders, syncTracking } from "./fulfillment";
@@ -66,7 +67,7 @@ export async function runJob(job: JobName, opts: { discoverBudgetMs?: number; sy
     const suspended = new Set((await db.supplierReliability.findMany({ where: { suspendedAt: { not: null } }, select: { supplier: { select: { code: true } } } })).map((r) => r.supplier.code));
     const imports = await Promise.all([...adapters.values()].map((a) => suspended.has(a.code)
       ? Promise.resolve({ supplier: a.code, skipped: "supplier suspended" })
-      : runForSupplier(db, "discover", a.code, () => importFromSupplier(db, a, { deadline, resume: true }))));
+      : runForSupplier(db, "discover", a.code, () => importFromSupplier(db, a, { keywords: a.listCatalogPage ? undefined : DISCOVERY_KEYWORDS, deadline, resume: true }))));
     // Trending follows paid orders, so it refreshes with discovery. It has no scheduler of its own.
     const trending = await isolate("trending", refreshTrendScores(db));
     result = { imports, trending };
