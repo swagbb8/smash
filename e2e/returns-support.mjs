@@ -65,7 +65,7 @@ try {
   await page.waitForTimeout(1500);
   await page.locator('textarea[name="body"]').fill("Replying from the browser test.");
   await page.getByRole("button", { name: "Send reply" }).click();
-  check("reply is recorded and says email is not connected", await until(/Email is not connected yet/));
+  check("reply is recorded and queued for email (dev outbox until a provider is live)", await until(/queued for email/));
   await page.goto(`${BASE}/admin/returns`, { waitUntil: "domcontentloaded" });
   const admin = await text();
   check("returns page shows the RMA and the cancellation", /RMA-\d{8}/.test(admin) && admin.includes(paid.number));
