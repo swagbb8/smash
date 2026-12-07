@@ -22,6 +22,8 @@ const CONTENT_SECURITY_POLICY = [
 ].join("; ");
 
 const nextConfig: NextConfig = {
+  // Docker image: self-contained server output. Off by default so Netlify's adapter builds normally.
+  ...(process.env.BUILD_STANDALONE === "1" ? { output: "standalone" as const } : {}),
   // Commerce pages are per-visitor (cart, wishlist, admin) and read the DB, so they render dynamically.
   cacheComponents: false,
   poweredByHeader: false,
@@ -45,6 +47,8 @@ const nextConfig: NextConfig = {
     // Owner pages, the cron endpoint and per-visitor pages must never be stored by a cache.
     { source: "/admin/:path*", headers: [{ key: "Cache-Control", value: "no-store" }] },
     { source: "/api/:path*", headers: [{ key: "Cache-Control", value: "no-store" }] },
+    // The service worker script itself must never be served stale, or a bad worker could not be replaced.
+    { source: "/sw.js", headers: [{ key: "Cache-Control", value: "no-cache, no-store, must-revalidate" }, { key: "Service-Worker-Allowed", value: "/" }] },
     { source: "/account", headers: [{ key: "Cache-Control", value: "no-store" }] },
     { source: "/track", headers: [{ key: "Cache-Control", value: "no-store" }] },
   ],
