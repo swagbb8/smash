@@ -2,37 +2,63 @@
 // or the owner's computer. Uses the same import pipeline as the store: compliance gate, profit and delivery rules,
 // duplicate merging, the owner's daily new-product limit, and resumable cursors (a stopped run continues next time).
 //
-// Needs: DATABASE_URL (direct Postgres URL), plus either the supplier keys as environment variables (CJ_API_KEY)
-// or SECRETS_KEY, which unlocks the keys already saved in the store's Connections page.
-// IMPORT_BUDGET_MIN limits the run time (default 150 minutes: CJ's daily API allowance runs out before that, and a shorter run keeps the free database within its monthly compute hours).
+// Suppliers: every supplier that is enabled and passed its connection test in the store's Connections page.
+// Needs DATABASE_URL (direct Postgres URL) plus SECRETS_KEY, which unlocks the keys saved in the Connections page.
+// Without SECRETS_KEY, only suppliers whose keys are given as environment variables (CJ_API_KEY) can run.
+// IMPORT_SUPPLIERS (comma list) narrows the run. IMPORT_BUDGET_MIN limits it (default 150 minutes: CJ's daily API
+// allowance runs out before that, and a shorter run keeps the free database within its monthly compute hours).
 import { PrismaClient } from "@prisma/client";
 import { buildSupplier } from "../src/lib/supplier/registry";
+import { buildAdapterFor } from "../src/lib/supplier/connections";
 import { importFromSupplier } from "../src/lib/automation/import";
 import { syncSupplierInventory } from "../src/lib/automation/sync";
 import { DISCOVERY_KEYWORDS } from "../src/lib/automation/discovery-keywords";
 import { applyStoredIntegrations } from "../src/lib/ops/stored-config";
+import type { SupplierAdapter } from "../src/lib/supplier/types";
+
+async function adapterFor(db: PrismaClient, code: string): Promise<SupplierAdapter | null> {
+  if (process.env.SECRETS_KEY) {
+    try {
+      const a = await buildAdapterFor(db, code);
+      if (a) return a;
+    } catch (e) {
+      console.log(`${code}: saved keys could not be used: ${(e as Error).message.slice(0, 200)}`);
+    }
+  }
+  return buildSupplier(code);
+}
 
 async function main() {
   const db = new PrismaClient();
   const budgetMs = Number(process.env.IMPORT_BUDGET_MIN ?? 150) * 60_000;
-  const started = Date.now();
-  const deadline = started + budgetMs;
+  const deadline = Date.now() + budgetMs;
   if (process.env.SECRETS_KEY) {
-    const applied = await applyStoredIntegrations(db).catch((e: Error) => { console.log("stored keys not loaded:", e.message); return []; });
-    console.log(`stored connections loaded: ${applied.length}`);
+    const applied = await applyStoredIntegrations(db).catch((e: Error) => { console.log("stored settings not loaded:", e.message); return []; });
+    console.log(`stored settings loaded: ${applied.length}`);
   }
-  const codes = (process.env.IMPORT_SUPPLIERS ?? "cj").split(",").map((s) => s.trim()).filter(Boolean);
+  const only = (process.env.IMPORT_SUPPLIERS ?? "").split(",").map((s) => s.trim()).filter(Boolean);
+  const rows = await db.supplier.findMany({
+    where: { enabled: true, connectionStatus: "CONNECTED", kind: { not: "MOCK" }, ...(only.length ? { code: { in: only } } : {}) },
+    orderBy: { code: "asc" },
+  });
+  if (rows.length === 0) console.log("no enabled, tested suppliers to import from");
 
-  for (const code of codes) {
-    const adapter = buildSupplier(code);
-    if (!adapter) { console.log(`${code}: no key configured, skipped`); continue; }
-    const row = await db.supplier.findUnique({ where: { code } });
-    if (!row?.enabled) { console.log(`${code}: not enabled in the store's Connections page, skipped`); continue; }
-    // Keep about a tenth of the time for the stock and price refresh of products already listed.
-    const importDeadline = started + Math.floor(budgetMs * 0.9);
-    const r = await importFromSupplier(db, adapter, { keywords: DISCOVERY_KEYWORDS, pageSize: 50, deadline: importDeadline, resume: true });
-    console.log(JSON.stringify({ supplier: code, scanned: r.scanned, published: r.published, excluded: r.excluded, held: r.held, merged: r.merged, errors: r.errors.length, firstError: r.errors[0]?.message?.slice(0, 200) }));
-    const s = await syncSupplierInventory(db, adapter, undefined, { deadline }).catch((e: Error) => ({ error: e.message }));
+  for (let i = 0; i < rows.length; i++) {
+    const code = rows[i].code;
+    const adapter = await adapterFor(db, code);
+    if (!adapter) { console.log(`${code}: no usable keys in this environment, skipped`); continue; }
+    // Share the remaining time between the suppliers still to run; a tenth of each share refreshes stock and prices.
+    const share = Math.max(0, deadline - Date.now()) / (rows.length - i);
+    const supplierEnd = Date.now() + share;
+    const r = await importFromSupplier(db, adapter, {
+      keywords: adapter.listCatalogPage ? undefined : DISCOVERY_KEYWORDS,
+      pageSize: 50,
+      deadline: Date.now() + Math.floor(share * 0.9),
+      resume: true,
+    }).catch((e: Error) => ({ error: e.message }));
+    if ("error" in r) console.log(JSON.stringify({ supplier: code, importError: r.error.slice(0, 300) }));
+    else console.log(JSON.stringify({ supplier: code, scanned: r.scanned, published: r.published, excluded: r.excluded, held: r.held, merged: r.merged, errors: r.errors.length, firstError: r.errors[0]?.message?.slice(0, 200) }));
+    const s = await syncSupplierInventory(db, adapter, undefined, { deadline: supplierEnd }).catch((e: Error) => ({ error: e.message }));
     console.log(JSON.stringify({ supplier: code, sync: s }));
   }
   const total = await db.product.count({ where: { published: true } });

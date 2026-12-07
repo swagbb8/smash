@@ -35,6 +35,22 @@ export const SUPPLIER_DEFINITIONS: SupplierDefinition[] = [
     docsUrl: "https://developers.cjdropshipping.com/", rateLimit: "1-6 requests/s by sales level", implementation: "docs-fixtures",
     departments: ["Electronics", "Home", "Clothing", "Pets", "Fitness", "Beauty", "Toys", "Tools", "Automotive"],
     ownerSteps: ["Create a CJ account and request API access.", "Paste the API key here and run Test connection."] },
+  { code: "aliexpress", name: "AliExpress Dropshipping", kind: "API", adapter: "built", registrationUrl: "https://openservice.aliexpress.com",
+    subscriptionCost: "Free developer app; you pay per order in AliExpress", credentials: [
+      { key: "appKey", label: "App Key", secret: false, help: "From your app in the AliExpress Open Platform console" },
+      { key: "appSecret", label: "App Secret", secret: true, help: "From the same app page" },
+      { key: "authCode", label: "Authorisation code", secret: true, optional: true, help: "After approving the app, AliExpress sends you back with ?code=… in the address. Paste that code; SMASH swaps it for an access token and renews it automatically." },
+      { key: "accessToken", label: "Access token (only if you already have one)", secret: true, optional: true },
+    ],
+    notes: "Catalogue import walks every dropshipping feed (product, variants, stock, weight, US shipping quotes). Written from the Open Platform request format and tested with fixtures only; not yet run against the live API. Order placement is not switched on: AliExpress orders are placed by you in AliExpress.",
+    docsUrl: "https://openservice.aliexpress.com/doc/doc.htm", implementation: "docs-fixtures", rateLimit: "Not published; the import pauses and resumes when AliExpress reports a limit",
+    departments: ["Many"],
+    ownerSteps: [
+      "Sign in at openservice.aliexpress.com with your AliExpress account and register as a developer.",
+      "Create an app of the Dropshipping type (approval can take a few days). Set its callback URL to your store's address.",
+      "Paste the App Key and App Secret here, then open the authorise link shown after saving, approve, and paste the code from the address bar.",
+      "Run Test connection, then Enable.",
+    ] },
   { code: "feed", name: "Authorised product feed (CSV or JSON)", kind: "FEED", adapter: "generic-feed", registrationUrl: null,
     subscriptionCost: "Depends on the supplier", credentials: [
       { key: "feedUrl", label: "Feed URL", secret: false, help: "HTTPS link the supplier gives you" },

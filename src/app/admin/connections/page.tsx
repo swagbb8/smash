@@ -3,10 +3,12 @@ import { db } from "@/lib/db";
 import { connectionViews, SYNC_INTERVALS } from "@/lib/supplier/connections";
 import { saveCredentialsAction, testConnectionAction, setEnabledAction, setAutoSyncAction, importAction } from "./actions";
 
-export default async function ConnectionCenter({ searchParams }: { searchParams: Promise<{ msg?: string }> }) {
+export default async function ConnectionCenter({ searchParams }: { searchParams: Promise<{ msg?: string; code?: string }> }) {
   await requireAdmin();
   const sp = await searchParams;
   const views = await connectionViews(db);
+  // AliExpress returns the owner here with ?code=... after they approve the app.
+  const aeCode = typeof sp.code === "string" && /^[A-Za-z0-9_-]{8,200}$/.test(sp.code) ? sp.code : undefined;
   const hasSecretsKey = !!process.env.SECRETS_KEY && Buffer.from(process.env.SECRETS_KEY, "base64").length === 32;
   return (
     <div className="space-y-6">
@@ -18,6 +20,7 @@ export default async function ConnectionCenter({ searchParams }: { searchParams:
         <p className="rounded bg-amber-100 p-3 text-sm">SECRETS_KEY is not set. Credentials cannot be saved until you set a 32-byte base64 key in the host&apos;s secret store.</p>
       ) : null}
       {sp.msg ? <p className="rounded bg-neutral-100 p-3 text-sm">{sp.msg}</p> : null}
+      {aeCode ? <p className="rounded bg-emerald-50 p-3 text-sm">AliExpress authorisation code received. It is filled in under AliExpress below: tap Save, then Test connection.</p> : null}
 
       {views.map((s) => (
         <section key={s.code} className="space-y-3 rounded-xl border p-5">
@@ -51,6 +54,12 @@ export default async function ConnectionCenter({ searchParams }: { searchParams:
               <ol className="ml-5 list-decimal">{s.ownerSteps.map((t) => <li key={t}>{t}</li>)}</ol>
             </details>
           ) : null}
+          {s.authoriseUrl ? (
+            <p className="text-sm">
+              <a className="inline-flex min-h-11 items-center underline" href={s.authoriseUrl} target="_blank" rel="noreferrer">Authorise your AliExpress account</a>
+              <span className="block text-xs text-neutral-500">After approving, copy the code from the address bar (after code=) into Authorisation code below and save.</span>
+            </p>
+          ) : null}
           {s.adapter === "generic-feed" ? <p className="text-sm"><a className="underline" href={`/admin/connections/mapping/${s.code}`}>Open the field-mapping screen</a></p> : null}
 
           {s.kind !== "MOCK" && s.adapter !== "planned" ? (
@@ -60,7 +69,7 @@ export default async function ConnectionCenter({ searchParams }: { searchParams:
               {s.credentials.map((f) => (
                 <label key={f.key} className="block">
                   {f.label} {f.saved ? <span className="text-xs text-emerald-700">saved {f.secret ? f.preview : `(${f.preview})`}</span> : null}
-                  <input name={f.key} type={f.secret ? "password" : "text"} autoComplete="off" placeholder={f.saved ? "leave blank to keep" : (f.help ?? "")} className="mt-1 w-full rounded border px-2 py-1" />
+                  <input name={f.key} type={f.secret ? "password" : "text"} autoComplete="off" defaultValue={s.code === "aliexpress" && f.key === "authCode" ? aeCode : undefined} placeholder={f.saved ? "leave blank to keep" : (f.help ?? "")} className="mt-1 w-full rounded border px-2 py-1" />
                 </label>
               ))}
               {s.adapter === "generic-feed" ? (

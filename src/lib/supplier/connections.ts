@@ -10,6 +10,7 @@ import { PrintfulAdapter } from "./printful/adapter";
 import { PrintifyAdapter } from "./printify/adapter";
 import { BigBuyAdapter } from "./bigbuy/adapter";
 import { SuplifulAdapter } from "./supliful/adapter";
+import { AliExpressAdapter, authoriseUrl, exchangeAuthCode, refreshAccessToken } from "./aliexpress/adapter";
 import { MockSupplier } from "./mock/adapter";
 import type { SupplierAdapter } from "./types";
 import { importFromSupplier, type ImportReport } from "../automation/import";
@@ -46,6 +47,8 @@ export interface ConnectionView {
   status: HonestStatus;
   docsUrl?: string;
   ownerSteps: string[];
+  /** AliExpress only: the page where the owner approves the app (shown once the App Key is saved). */
+  authoriseUrl?: string;
   rateLimit?: string;
   implementation: string;
   departments: string[];
@@ -107,6 +110,12 @@ export async function buildAdapterFor(db: PrismaClient, code: string, fetchImpl?
     if (!bundle.apiKey) return null;
     return new CJAdapter(new CJClient({ apiKey: bundle.apiKey, requestsPerSecond: 1, fetchImpl: fetchImpl as never }), "US");
   }
+  if (def.code === "aliexpress") {
+    if (!bundle.appKey || !bundle.appSecret) return null;
+    const token = await aliexpressToken(db, bundle, fetchImpl);
+    if (!token) return null;
+    return new AliExpressAdapter({ appKey: bundle.appKey, appSecret: bundle.appSecret, accessToken: token, fetchImpl });
+  }
   if (def.code === "printful") {
     if (!bundle.token) return null;
     return new PrintfulAdapter({ token: bundle.token, storeId: bundle.storeId, autoConfirm: flag(bundle.autoConfirm), fetchImpl });
@@ -129,6 +138,48 @@ export async function buildAdapterFor(db: PrismaClient, code: string, fetchImpl?
     return new GenericFeedAdapter(code, def.name, bundle.feedUrl, mapping, bundle.authHeader, fetchImpl);
   }
   return null; // planned adapters are not implemented yet
+}
+
+const DAY = 24 * 3600_000;
+
+/**
+ * Returns a usable AliExpress access token. A newly pasted authorisation code is swapped for a token once; a token
+ * close to expiry is renewed with its refresh token. New tokens are stored encrypted with the other credentials.
+ */
+async function aliexpressToken(db: PrismaClient, bundle: Bundle, fetchImpl?: typeof fetch): Promise<string | null> {
+  const creds = { appKey: bundle.appKey, appSecret: bundle.appSecret, fetchImpl };
+  const save = async (t: { accessToken: string; refreshToken?: string; expiresAt?: number; refreshExpiresAt?: number }, extra: Bundle = {}) => {
+    const next: Bundle = { ...bundle, ...extra, accessToken: t.accessToken };
+    if (t.refreshToken) next.refreshToken = t.refreshToken;
+    if (t.expiresAt) next.tokenExpiresAt = String(t.expiresAt); else delete next.tokenExpiresAt;
+    if (t.refreshExpiresAt) next.refreshExpiresAt = String(t.refreshExpiresAt);
+    await db.supplier.update({ where: { code: "aliexpress" }, data: { encryptedCredentials: encryptJson(next) } });
+    Object.assign(bundle, next);
+    return t.accessToken;
+  };
+  if (bundle.authCode && bundle.authCode !== bundle.usedAuthCode) {
+    const t = await exchangeAuthCode({ ...creds, code: bundle.authCode });
+    await db.auditLog.create({ data: { actor: "system", action: "supplier.token.created", detail: { code: "aliexpress" } } });
+    return save(t, { usedAuthCode: bundle.authCode });
+  }
+  const expiresAt = Number(bundle.tokenExpiresAt) || 0;
+  if (bundle.accessToken && (!expiresAt || expiresAt - Date.now() > DAY)) return bundle.accessToken;
+  const refreshOk = bundle.refreshToken && (!Number(bundle.refreshExpiresAt) || Number(bundle.refreshExpiresAt) > Date.now());
+  if (refreshOk) {
+    try {
+      return await save(await refreshAccessToken({ ...creds, refreshToken: bundle.refreshToken }));
+    } catch (e) {
+      if (bundle.accessToken && expiresAt > Date.now()) return bundle.accessToken; // still valid; try again next time
+      throw e;
+    }
+  }
+  return bundle.accessToken && expiresAt > Date.now() ? bundle.accessToken : null;
+}
+
+/** The callback address AliExpress sends the owner back to after approving the app. */
+export function aliexpressRedirectUri(): string {
+  const site = (process.env.NEXT_PUBLIC_SITE_URL || "https://example.invalid").replace(/\/$/, "");
+  return `${site}/admin/connections`;
 }
 
 /**
@@ -242,6 +293,7 @@ export async function connectionViews(db: PrismaClient): Promise<ConnectionView[
       status: honestStatus(row?.connectionStatus ?? "NOT_CONFIGURED", def.kind),
       docsUrl: def.docsUrl,
       ownerSteps: def.ownerSteps ?? [],
+      authoriseUrl: def.code === "aliexpress" && bundle.appKey ? authoriseUrl(bundle.appKey, aliexpressRedirectUri()) : undefined,
       rateLimit: def.rateLimit,
       implementation: def.implementation ?? (def.kind === "MOCK" ? "none" : "none"),
       departments: def.departments ?? [],

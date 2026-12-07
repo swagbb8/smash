@@ -1,7 +1,9 @@
 # Daily catalogue import for SMASH, on GitHub's free runners (free for public repos).
-# It runs without Claude or the owner's computer. Secrets (Settings > Secrets and variables > Actions):
+# It runs without Claude or the owner's computer and imports from every supplier that is enabled and tested
+# in the store's Connections page. Secrets (Settings > Secrets and variables > Actions):
 #   DATABASE_URL  direct Postgres URL of the store database (Neon: the connection string without "-pooler")
-#   CJ_API_KEY    CJdropshipping API key (or instead SECRETS_KEY, the store's key that unlocks saved connections)
+#   SECRETS_KEY   the store's encryption key; unlocks the supplier keys saved in the Connections page
+#   CJ_API_KEY    optional: lets CJ run even without SECRETS_KEY
 # Optional repository variables: IMPORT_BUDGET_MIN (default 150), CJ_REQUESTS_PER_SECOND (default 1).
 name: Catalogue import
 
