@@ -91,8 +91,8 @@ describe("connection center (database-backed)", () => {
   });
 
   it("reports planned suppliers as untestable instead of pretending to connect", async () => {
-    await saveCredentials(db, "printful", { token: "pf_token_1234" });
-    const r = await testConnection(db, "printful");
+    await saveCredentials(db, "dropxl", { token: "pf_token_1234" });
+    const r = await testConnection(db, "dropxl");
     expect(r.ok).toBe(false);
     expect(r.message).toContain("No adapter");
   });
