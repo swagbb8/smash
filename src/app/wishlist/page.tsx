@@ -11,7 +11,12 @@ export default async function WishlistPage() {
     include: { product: { include: { variants: { orderBy: { priceCents: "asc" }, take: 1 } } } },
     orderBy: { createdAt: "desc" },
   }) : [];
-  if (items.length === 0) return <p className="py-16 text-center text-neutral-500">Your wishlist is empty.</p>;
+  if (items.length === 0) return (
+    <div className="py-16 text-center">
+      <h1 className="mb-2 text-2xl font-bold">Wishlist</h1>
+      <p className="text-neutral-500">Your wishlist is empty.</p>
+    </div>
+  );
   return (
     <div>
       <h1 className="mb-4 text-2xl font-bold">Wishlist</h1>
