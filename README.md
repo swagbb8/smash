@@ -167,7 +167,7 @@ npm run worker                      # foreground; Ctrl-C or SIGTERM finishes run
 | `<job>` | Runs that job now unless it is paused, dead-lettered or already running |
 | `all` | Runs each job once, same skips |
 
-Duplicate or overlapping triggers are harmless (the lease skips them). Examples: `deploy/cron/github-actions.yml`, `deploy/cron/netlify-scheduled-function.ts`, `deploy/cron/vercel.json` (Vercel Cron sends `GET` with the bearer token automatically when `CRON_SECRET` is set). Generate a secret with `openssl rand -hex 32`. Serverless functions have time limits, so large first-time catalogue imports are slow there; an always-on worker is better for that.
+Duplicate or overlapping triggers are harmless (the lease skips them). Examples: `deploy/cron/github-actions.yml`, `deploy/cron/netlify-scheduled-function.ts.example`, `deploy/cron/vercel.json` (Vercel Cron sends `GET` with the bearer token automatically when `CRON_SECRET` is set). Generate a secret with `openssl rand -hex 32`. Serverless functions have time limits, so large first-time catalogue imports are slow there; an always-on worker is better for that.
 
 ## Browser tests
 

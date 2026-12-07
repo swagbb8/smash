@@ -1,4 +1,4 @@
-// Netlify Scheduled Function: copy to netlify/functions/automation-tick.ts. Set SITE_URL and CRON_SECRET in the site env.
+// Netlify Scheduled Function: copy to netlify/functions/automation-tick.ts (needs npm i @netlify/functions). Set SITE_URL and CRON_SECRET in the site env.
 // Scheduled functions stop after about 30 s, so this only fires the trigger; the endpoint itself runs on the site's function.
 import type { Config } from "@netlify/functions";
 

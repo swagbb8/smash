@@ -3,6 +3,7 @@ import { chromium } from "playwright-core";
 
 const BASE = process.env.BASE ?? "http://localhost:3100";
 const results = [];
+const until = (fn, arg) => page.waitForFunction(fn, arg, { timeout: 15000 }).catch(() => {});
 const check = (name, ok, detail = "") => { results.push({ name, ok, detail }); console.log(`${ok ? "PASS" : "FAIL"} ${name} ${detail}`); };
 const browser = await chromium.launch({ executablePath: "/usr/bin/google-chrome", args: ["--no-sandbox"] });
 const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
@@ -22,23 +23,23 @@ try {
 
   const row = page.locator("tr", { has: page.locator("td", { hasText: /^reprice$/ }) });
   await row.getByRole("button", { name: "Pause" }).click();
-  await page.waitForLoadState("networkidle");
+  await until(() => document.body.innerText.includes("PAUSED"));
   text = await page.locator("body").innerText();
   check("pause marks the job paused", /reprice\s+PAUSED/.test(text.replace(/\n/g, " ").replace(/\s+/g, " ")) || text.includes("PAUSED"));
   await page.locator("tr", { has: page.locator("td", { hasText: /^reprice$/ }) }).getByRole("button", { name: "Resume" }).click();
-  await page.waitForLoadState("networkidle");
+  await until(() => !document.body.innerText.includes("PAUSED"));
   check("resume clears the pause", !(await page.locator("body").innerText()).includes("PAUSED"));
 
   await page.locator("tr", { has: page.locator("td", { hasText: /^watchdog$/ }) }).getByRole("button", { name: "Run now" }).click();
-  await page.waitForLoadState("networkidle");
+  await until(() => /watchdog\s+SUCCEEDED/.test(document.body.innerText.replace(/\s+/g, " ")));
   text = await page.locator("body").innerText();
   check("manual run appears in history", /watchdog\s+SUCCEEDED/.test(text.replace(/\s+/g, " ")), "");
 
   await page.getByRole("button", { name: "Stop everything now" }).click();
-  await page.waitForLoadState("networkidle");
+  await until(() => document.body.innerText.includes("ALL JOBS ARE STOPPED"));
   check("kill switch engages", (await page.locator("body").innerText()).includes("ALL JOBS ARE STOPPED"));
   await page.getByRole("button", { name: "Resume automation" }).click();
-  await page.waitForLoadState("networkidle");
+  await until(() => document.body.innerText.includes("Automation is running"));
   check("kill switch releases", (await page.locator("body").innerText()).includes("Automation is running"));
 } finally {
   check("no client-side JavaScript errors", errors.length === 0, errors.slice(0, 3).join(" | "));
