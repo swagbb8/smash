@@ -36,10 +36,13 @@ export async function runDueJobs(opts: { owner: string; trigger: "worker" | "cro
   const deadline = Date.now() + opts.budgetMs;
   const due = await dueJobs(db, opts.jobs ?? JOB_NAMES);
   const out: ManagedResult[] = [];
+  // Keep a reserve for finishing writes; a short serverless budget (20 s) keeps ~6.7 s back, the worker's 20 s.
+  const reserve = Math.min(20_000, opts.budgetMs / 3);
   for (const job of due as JobName[]) {
     const left = deadline - Date.now();
-    if (left < 2_000) break;
-    out.push(await runManagedJob(job, { owner: opts.owner, trigger: opts.trigger, db, discoverBudgetMs: Math.max(5_000, left - 20_000), syncBudgetMs: Math.max(5_000, left - 20_000), run: opts.run }));
+    if (left < Math.max(2_000, reserve / 2)) break;
+    const budget = Math.max(3_000, left - reserve);
+    out.push(await runManagedJob(job, { owner: opts.owner, trigger: opts.trigger, db, discoverBudgetMs: budget, syncBudgetMs: budget, run: opts.run }));
   }
   return out;
 }

@@ -1,3 +1,4 @@
+import { refreshBrand } from "@/lib/ops/brand-runtime";
 import type { Metadata, Viewport } from "next";
 import Link from "next/link";
 import "./globals.css";
@@ -8,14 +9,17 @@ import { readVisitorId as visitorId } from "@/lib/visitor";
 import ServiceWorkerRegister from "@/components/ServiceWorkerRegister";
 import StoreChrome from "@/components/StoreChrome";
 
-export const metadata: Metadata = {
+export async function generateMetadata(): Promise<Metadata> {
+  await refreshBrand(db);
+  return {
   title: { default: brand.name, template: `%s · ${brand.name}` },
   description: brand.tagline,
   applicationName: brand.name,
   manifest: "/manifest.webmanifest",
   icons: { icon: [{ url: "/icons/icon-192.png", sizes: "192x192", type: "image/png" }, { url: "/icons/icon.svg", type: "image/svg+xml" }], apple: [{ url: "/icons/apple-touch-icon.png", sizes: "180x180" }] },
   appleWebApp: { capable: true, title: brand.name, statusBarStyle: "default" },
-};
+  };
+}
 
 export const viewport: Viewport = {
   width: "device-width",
@@ -28,6 +32,7 @@ const POLICY_LINKS = [["/policies/shipping", "Shipping"], ["/policies/returns", 
 const linkClass = "min-h-11 items-center rounded-md px-2 text-sm font-medium text-neutral-800 hover:text-neutral-900 hover:underline";
 
 export default async function RootLayout({ children }: { children: React.ReactNode }) {
+  await refreshBrand(db);
   let cartCount = 0;
   try {
     const id = await visitorId();

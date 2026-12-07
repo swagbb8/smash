@@ -1,3 +1,4 @@
+import { refreshBrand } from "../ops/brand-runtime";
 import type { PrismaClient } from "@prisma/client";
 import { retryDelayMs } from "../automation/backoff";
 import { formatFrom, cleanHeader } from "./addr";
@@ -42,6 +43,7 @@ export async function claimDue(db: PrismaClient, now: Date, limit: number): Prom
  * capped at 6 h) up to MAX_ATTEMPTS, then the message is DEAD and stays visible in the admin outbox.
  */
 export async function runEmailDelivery(db: PrismaClient, opts: { now?: Date; limit?: number; fetchImpl?: typeof fetch } = {}): Promise<DeliveryReport> {
+  await refreshBrand(db);
   const now = opts.now ?? new Date();
   const report: DeliveryReport = { claimed: 0, sent: 0, retried: 0, dead: 0, suppressed: 0 };
   const rows = await claimDue(db, now, opts.limit ?? 25);

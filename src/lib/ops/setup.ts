@@ -40,6 +40,8 @@ export function validateIdentity(i: Partial<Identity>): Identity {
 export async function saveIdentity(db: PrismaClient, input: Partial<Identity>) {
   const v = validateIdentity(input);
   await putSetting(db, KEYS.identity, v);
+  const { refreshBrand } = await import("./brand-runtime");
+  await refreshBrand(db, true);
   await db.auditLog.create({ data: { actor: "owner", action: "setup.identity.saved", detail: { fields: Object.keys(v) } } });
 }
 
@@ -94,7 +96,7 @@ export async function buildChecklist(db: PrismaClient, env: Record<string, strin
 
   // Store identity
   const identity = await getSetting<Identity>(db, KEYS.identity);
-  add("identity", "identity", "Store identity saved", identity ? "done" : "todo", identity ? `${identity.legalName} (${identity.supportEmail}). The storefront still takes its name, logo and colours from NEXT_PUBLIC_BRAND_* at build time.` : "Legal name, store name, support email and mailing address.");
+  add("identity", "identity", "Store identity saved", identity ? "done" : "todo", identity ? `${identity.legalName} (${identity.supportEmail}). The storefront and emails use this store name and support email within a minute; logo and colours come from NEXT_PUBLIC_BRAND_* at build time.` : "Legal name, store name, support email and mailing address.");
 
   // Suppliers
   const real = await db.supplier.findMany({ where: { kind: { not: "MOCK" } } });

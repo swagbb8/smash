@@ -133,7 +133,7 @@ async function IdentityStep({ items }: { items: ChecklistItem[] }) {
         <input type="hidden" name="country" value="US" />
         <button className={primary}>Save</button>
       </form>
-      <p className="text-xs text-neutral-500">To change the visible store name, logo or colours, set NEXT_PUBLIC_BRAND_NAME, NEXT_PUBLIC_BRAND_LOGO, NEXT_PUBLIC_BRAND_PRIMARY and NEXT_PUBLIC_SUPPORT_EMAIL on the host and redeploy: those are read at build time.</p>
+      <p className="text-xs text-neutral-500">The store name and support email you save here show on the storefront and in emails within a minute. The logo and colours are set on the host (NEXT_PUBLIC_BRAND_LOGO_URL, NEXT_PUBLIC_BRAND_PRIMARY) and need a redeploy.</p>
     </section>
   );
 }

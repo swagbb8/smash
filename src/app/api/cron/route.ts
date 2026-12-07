@@ -7,6 +7,10 @@ import { captureError } from "@/lib/ops/errors";
 import { logger } from "@/lib/ops/logger";
 import { beat } from "@/lib/ops/heartbeat";
 
+// Serverless hosts stop a request after about 26-30 s (Netlify) or 60-300 s (others), so a cron call only starts work
+// it can finish inside that window; interrupted jobs are recovered through their leases on the next call.
+const CRON_BUDGET_MS = Number(process.env.CRON_BUDGET_MS) || (process.env.AWS_LAMBDA_FUNCTION_NAME || process.env.NETLIFY ? 20_000 : 240_000);
+
 export const maxDuration = 300;
 export const dynamic = "force-dynamic";
 
@@ -28,14 +32,14 @@ async function handle(req: Request) {
   await beat("cron", { mode }).catch(() => {}); // "last cron hit" on the dashboard
   try {
     if (mode === "due") {
-      const out = await runDueJobs({ owner, trigger: "cron", budgetMs: 240_000 });
+      const out = await runDueJobs({ owner, trigger: "cron", budgetMs: CRON_BUDGET_MS });
       logger.info("cron cycle finished", { mode });
       return NextResponse.json({ ok: true, mode, out });
     }
     const jobs = mode === "all" ? JOB_NAMES : JOB_NAMES.filter((j) => j === mode);
     if (jobs.length === 0) return NextResponse.json({ error: "unknown mode" }, { status: 400 });
     const out = [];
-    for (const j of jobs as JobName[]) out.push(await runManagedJob(j, { owner, trigger: "cron", discoverBudgetMs: 240_000 / jobs.length, syncBudgetMs: 240_000 / jobs.length }));
+    for (const j of jobs as JobName[]) out.push(await runManagedJob(j, { owner, trigger: "cron", discoverBudgetMs: CRON_BUDGET_MS / jobs.length, syncBudgetMs: CRON_BUDGET_MS / jobs.length }));
     logger.info("cron cycle finished", { mode, jobs: jobs.length });
     return NextResponse.json({ ok: true, mode, out });
   } catch (e) {
