@@ -1,0 +1,23 @@
+[Unit]
+Description=SMASH web (Next.js)
+After=network-online.target postgresql.service
+Wants=network-online.target
+StartLimitIntervalSec=120
+StartLimitBurst=5
+
+[Service]
+User=smash
+WorkingDirectory=/opt/smash
+EnvironmentFile=/etc/smash/smash.env
+Environment=NODE_ENV=production SERVICE_NAME=web PORT=3000
+ExecStart=/usr/bin/npm start
+Restart=on-failure
+RestartSec=5
+# The app refuses to start with unsafe configuration; do not restart-loop forever on that.
+NoNewPrivileges=true
+ProtectSystem=full
+ProtectHome=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

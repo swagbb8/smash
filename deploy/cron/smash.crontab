@@ -1,0 +1,5 @@
+# Alternative to systemd timers. Install with: crontab -u smash deploy/cron/smash.crontab
+# Environment comes from /etc/smash/smash.env.
+SHELL=/bin/bash
+15 3 * * *  cd /opt/smash && set -a && . /etc/smash/smash.env && set +a && BACKUP_DIR=/var/backups/smash scripts/backup.sh >> /var/log/smash-backup.log 2>&1
+30 4 * * 0  cd /opt/smash && set -a && . /etc/smash/smash.env && set +a && BACKUP_DIR=/var/backups/smash scripts/restore-test.sh >> /var/log/smash-backup.log 2>&1
