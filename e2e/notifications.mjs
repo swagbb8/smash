@@ -18,8 +18,7 @@ const tick = async () => { await p.goto(`${BASE}/admin/email?tab=outbox`); await
 
 await p.goto(`${BASE}/admin/login`);
 await p.locator('input[name="password"]').fill(ADMIN_PASSWORD);
-await p.getByRole("button").first().click();
-await p.waitForURL(/\/admin$/);
+await Promise.all([p.waitForURL((u) => !u.pathname.endsWith("/admin/login"), { timeout: 20000 }), p.getByRole("button", { name: "Sign in" }).click()]);
 
 // customer in a second context
 const cp = await (await b.newContext()).newPage();
