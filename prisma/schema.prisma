@@ -53,6 +53,9 @@ model Supplier {
   lastImportSummary String?
   lastSyncAt      DateTime?
   availableProductCount Int @default(0)
+  importCursor    String?   // opaque adapter cursor; null = start (or finished)
+  importCursorAt  DateTime?
+  lastTestOk      Boolean?
   listings  SupplierListing[]
   orders    SupplierOrder[]
   reliability SupplierReliability?

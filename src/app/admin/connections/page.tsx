@@ -27,7 +27,7 @@ export default async function ConnectionCenter({ searchParams }: { searchParams:
               <p className="text-xs text-neutral-500">{s.kind} · adapter: {s.adapter}</p>
             </div>
             <div className="text-right text-sm">
-              <p>Status: <strong>{s.connectionStatus}</strong> · {s.enabled ? "enabled" : "disabled"}</p>
+              <p data-testid={`status-${s.code}`}>Status: <strong>{s.status}</strong> · {s.enabled ? "enabled" : "disabled"}</p>
               <p>Available products: <strong>{s.availableProductCount.toLocaleString()}</strong></p>
             </div>
           </div>
@@ -38,6 +38,20 @@ export default async function ConnectionCenter({ searchParams }: { searchParams:
             <div><dt className="text-neutral-500">Last import</dt><dd>{s.lastImportAt ? `${new Date(s.lastImportAt).toLocaleString("en-US")}: ${s.lastImportSummary}` : "Never imported"}</dd></div>
           </dl>
           <p className="text-xs text-neutral-500">{s.notes}</p>
+          {s.implementation === "docs-fixtures" ? (
+            <p className="rounded bg-amber-50 p-2 text-xs">Implemented against the official docs and tested with recorded fixtures only. It is not proven against the live API until your own Test connection passes{s.status === "Verified" ? " (it has: this status comes from a real call)" : ""}.</p>
+          ) : null}
+          <dl className="grid gap-2 text-xs md:grid-cols-2">
+            {s.docsUrl ? <div><dt className="text-neutral-500">Official docs</dt><dd><a className="underline" href={s.docsUrl} target="_blank" rel="noreferrer">{s.docsUrl}</a></dd></div> : null}
+            {s.rateLimit ? <div><dt className="text-neutral-500">Rate limit</dt><dd>{s.rateLimit}</dd></div> : null}
+            {s.departments.length ? <div><dt className="text-neutral-500">Departments</dt><dd>{s.departments.join(", ")}</dd></div> : null}
+          </dl>
+          {s.ownerSteps.length ? (
+            <details className="text-xs"><summary className="cursor-pointer font-medium">What you need to do</summary>
+              <ol className="ml-5 list-decimal">{s.ownerSteps.map((t) => <li key={t}>{t}</li>)}</ol>
+            </details>
+          ) : null}
+          {s.adapter === "generic-feed" ? <p className="text-sm"><a className="underline" href={`/admin/connections/mapping/${s.code}`}>Open the field-mapping screen</a></p> : null}
 
           {s.kind !== "MOCK" && s.adapter !== "planned" ? (
             <form action={saveCredentialsAction} className="space-y-2 rounded bg-neutral-50 p-3 text-sm">

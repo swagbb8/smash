@@ -30,7 +30,7 @@ export function failureOf(result: unknown): string | null {
     const o = p as { error?: string; scanned?: number; checked?: number; errors?: ({ message?: string } | string)[] };
     if (o?.error) { msgs.push(o.error); continue; }
     const errs = (o?.errors ?? []).map((e) => (typeof e === "string" ? e : e.message ?? ""));
-    if (o?.scanned === 0 && errs.some((m) => m.startsWith("search failed"))) { msgs.push(errs[0]); continue; }
+    if (o?.scanned === 0 && errs.some((m) => m.startsWith("search failed") || m.startsWith("catalogue page failed"))) { msgs.push(errs[0]); continue; }
     if (typeof o?.checked === "number" && o.checked > 0 && errs.length >= o.checked && !errs.some((m) => m.startsWith("time budget"))) { msgs.push(errs[0]); continue; }
     return null; // at least one part worked
   }
