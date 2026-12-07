@@ -14,6 +14,10 @@ export default async () => {
     console.error(JSON.stringify({ level: "error", msg: "cron-tick not configured: URL or CRON_SECRET missing/short" }));
     return new Response("not configured", { status: 500 });
   }
+  // CRON_INTERVAL_MIN (default 5) thins the ticks, e.g. 60 on a free database plan so it can sleep between runs.
+  const every = Math.max(5, Number(process.env.CRON_INTERVAL_MIN) || 5);
+  const slot = Math.floor(Date.now() / 300_000); // 5-minute slots since 1970
+  if (slot % Math.round(every / 5) !== 0) return new Response("skipped (interval)", { status: 200 });
   // mode=due runs whichever jobs are due by their own schedules (src/lib/automation/jobs.ts JOB_POLICIES),
   // under leases, so overlapping or repeated ticks are skipped safely.
   const ctrl = new AbortController();
