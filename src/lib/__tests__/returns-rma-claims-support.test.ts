@@ -47,6 +47,8 @@ describe("returns: request, approve, receive, refund or replace", () => {
     expect(req.ok).toBe(true);
     const id = (req as { id: string }).id;
     expect(await approveReturn(db, id, { note: "ok" })).toBe(true);
+    const rmaNumber = (await db.returnRequest.findUniqueOrThrow({ where: { id }, select: { number: true } })).number;
+    expect(await db.emailMessage.count({ where: { template: "return_instructions", eventKey: rmaNumber } })).toBe(1);
     const approved = await db.returnRequest.findUniqueOrThrow({ where: { id } });
     expect(approved.labelInstructions).toContain("1 Warehouse Way");
     expect(approved.labelInstructions).toContain(approved.number);
@@ -200,13 +202,17 @@ describe("support inbox", () => {
     expect(queued).toEqual({ ok: true, delivery: "QUEUED" });
     expect(sent).toMatchObject({ to: "pat@example.com", subject: "Re: Where is it" });
     expect((await replyToTicket(db, t.id, "  ", "owner")).ok).toBe(false);
+    // Default notifier writes an outbox email to the same database.
+    const viaOutbox = await replyToTicket(db, t.id, "Default delivery check.", "owner");
+    expect(viaOutbox).toEqual({ ok: true, delivery: "QUEUED" });
+    expect(await db.emailMessage.count({ where: { template: "support_reply" } })).toBeGreaterThan(0);
     expect(await addNote(db, t.id, "customer is polite")).toBe(true);
     expect(await assignTicket(db, t.id, "Ash")).toBe(true);
     expect(await setTicketStatus(db, t.id, "RESOLVED")).toBe(true);
     expect(await setTicketStatus(db, t.id, "BOGUS")).toBe(false);
     const after = await db.supportTicket.findUniqueOrThrow({ where: { id: t.id }, include: { messages: { orderBy: { createdAt: "asc" } } } });
     expect(after).toMatchObject({ status: "RESOLVED", assignee: "Ash" });
-    expect(after.messages.map((m) => `${m.direction}:${m.delivery ?? ""}`)).toEqual(["INBOUND:", "OUTBOUND:NOT_SENT", "OUTBOUND:QUEUED", "NOTE:"]);
+    expect(after.messages.map((m) => `${m.direction}:${m.delivery ?? ""}`)).toEqual(["INBOUND:", "OUTBOUND:NOT_SENT", "OUTBOUND:QUEUED", "OUTBOUND:QUEUED", "NOTE:"]);
     expect((await listTickets(db, { status: "RESOLVED" })).length).toBe(1);
     expect((await listTickets(db, { status: "OPEN" })).length).toBe(0);
   });

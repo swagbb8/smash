@@ -191,6 +191,21 @@ const orderCancelled = def<{ number: string; paidCents: number }>({
   }),
 });
 
+interface SupportReplyData { ticketNumber: string; subject: string; body: string }
+const supportReply = def<SupportReplyData>({
+  label: "Support reply", category: "TRANSACTIONAL", reason: "You are receiving this because you contacted our support team.",
+  load: async (_db, p) => ({ ticketNumber: str(p.ticketNumber, "ticketNumber"), subject: str(p.subject, "subject"), body: str(p.body, "body") }),
+  sample: () => ({ ticketNumber: "T-1001", subject: "Where is my order?", body: "Thanks for writing in. Your order shipped yesterday and the tracking number is on the order page." }),
+  content: (d) => ({
+    subject: `Re: ${d.subject} [${d.ticketNumber}]`, preheader: "A reply from our support team.",
+    heading: "A reply from support",
+    blocks: [
+      ...d.body.split(/\n{2,}/).map((para) => ({ t: "p" as const, text: para })),
+      { t: "note", text: `Reply to this email to continue the conversation. Ticket ${d.ticketNumber}.` },
+    ],
+  }),
+});
+
 interface ReturnData { number: string; steps: string[]; address: string | null; deadline: string | null }
 const returnInstructions = def<ReturnData>({
   label: "Return instructions", category: "TRANSACTIONAL", reason: "You are receiving this because a return was requested for your order.",
@@ -354,6 +369,7 @@ export const TEMPLATES = {
   refund_issued: refundIssued,
   order_cancelled: orderCancelled,
   return_instructions: returnInstructions,
+  support_reply: supportReply,
   subscription_notice: subscriptionNotice,
   password_reset: passwordReset,
   password_changed: passwordChanged,

@@ -99,7 +99,7 @@ export async function addNote(db: PrismaClient, id: string, body: string, author
  * Records a reply and hands it to the notifier. The reply is stored whether or not an email could be queued;
  * `delivery` says which happened. A reply moves an open ticket to PENDING (waiting on the customer).
  */
-export async function replyToTicket(db: PrismaClient, id: string, body: string, author = "support", notifier: SupportNotifier = getSupportNotifier()): Promise<{ ok: true; delivery: "QUEUED" | "NOT_SENT" } | { ok: false; error: string }> {
+export async function replyToTicket(db: PrismaClient, id: string, body: string, author = "support", notifier: SupportNotifier = getSupportNotifier(db)): Promise<{ ok: true; delivery: "QUEUED" | "NOT_SENT" } | { ok: false; error: string }> {
   const text = clean(body, LIMITS.message, true);
   if (!text) return { ok: false, error: "Write a reply first." };
   const ticket = await db.supportTicket.findUnique({ where: { id } });
