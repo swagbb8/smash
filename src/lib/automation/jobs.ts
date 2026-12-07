@@ -36,7 +36,15 @@ export const JOB_POLICIES: Record<string, JobPolicy> = {
   email: { ...base, intervalMs: 60_000, leaseMs: 5 * 60_000 },
 };
 export const DEFAULT_POLICY_FALLBACK: JobPolicy = { ...base, intervalMs: 10 * 60_000, leaseMs: 10 * 60_000 };
-export const policyFor = (job: string): JobPolicy => JOB_POLICIES[job] ?? DEFAULT_POLICY_FALLBACK;
+/**
+ * AUTOMATION_LEASE_MS shortens every lease (minimum 3 s): a dead process is then recovered sooner, at the cost of
+ * more heartbeat writes. Used by the process crash test; the defaults suit production.
+ */
+export function policyFor(job: string): JobPolicy {
+  const p = JOB_POLICIES[job] ?? DEFAULT_POLICY_FALLBACK;
+  const lease = Number(process.env.AUTOMATION_LEASE_MS);
+  return Number.isFinite(lease) && lease > 0 ? { ...p, leaseMs: Math.max(3_000, Math.min(p.leaseMs, lease)) } : p;
+}
 
 /** Different jobs allowed to run at the same moment, across all processes. */
 export const MAX_CONCURRENT_JOBS = Number(process.env.AUTOMATION_MAX_CONCURRENCY) > 0 ? Number(process.env.AUTOMATION_MAX_CONCURRENCY) : 3;

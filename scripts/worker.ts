@@ -6,6 +6,7 @@
 import { db } from "../src/lib/db";
 import { startWorker } from "../src/lib/automation/worker-loop";
 import { JOB_POLICIES } from "../src/lib/automation/jobs";
+import { JOB_NAMES, type JobName } from "../src/lib/automation/cycle-names";
 import { assertSafeEnv } from "../src/lib/ops/env";
 import { logger } from "../src/lib/ops/logger";
 import { captureError } from "../src/lib/ops/errors";
@@ -38,7 +39,9 @@ void applyStoredIntegrations()
   .catch((e) => logger.warn("stored integration config not applied", { reason: (e as Error).message }))
   .finally(() => {
     if (shuttingDown) return;
-    worker = startWorker({ pollMs: Number(process.env.WORKER_POLL_MS) || 5_000, log: (m) => logger.info(m) });
+    // WORKER_JOBS=fulfil,retry limits this process to some jobs (e.g. to split jobs across hosts). Default: all.
+    const only = (process.env.WORKER_JOBS ?? "").split(",").map((j) => j.trim()).filter((j): j is JobName => (JOB_NAMES as string[]).includes(j));
+    worker = startWorker({ pollMs: Number(process.env.WORKER_POLL_MS) || 5_000, jobs: only.length ? only : undefined, log: (m) => logger.info(m) });
     void heartbeat();
     logger.info("SMASH worker started", { owner: worker.owner, schedule: Object.entries(JOB_POLICIES).map(([k, v]) => `${k} every ${v.intervalMs / 60000} min`).join(", ") });
   });
