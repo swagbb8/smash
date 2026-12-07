@@ -1,5 +1,5 @@
 import type {
-  FreightQuote, FreightRequest, SupplierAdapter, SupplierOrderRequest, SupplierOrderResult,
+  CatalogPage, ConnectionProbe, FreightQuote, FreightRequest, SupplierAdapter, SupplierOrderRequest, SupplierOrderResult,
   SupplierProductDetail, SupplierProductSummary, SupplierTracking,
 } from "../types";
 import { SupplierError } from "../types";
@@ -211,8 +211,31 @@ export class GenericFeedAdapter implements SupplierAdapter {
     return (await this.ensure()).find((p) => p.externalId === externalId) ?? null;
   }
   async getFreight(_req: FreightRequest): Promise<FreightQuote[]> {
-    // Feeds rarely include freight. Shipping must come from the shipping-weight module, not guessed here.
+    // Feeds rarely include freight. Only an owner-entered flat estimate is used; otherwise no quote is given.
+    if (this.mapping.shippingUsd && this.mapping.shippingUsd > 0) {
+      return [{ method: "Flat estimate (owner-entered)", costCents: Math.round(this.mapping.shippingUsd * 100), maxDays: this.mapping.deliveryDaysMax }];
+    }
     return [];
+  }
+
+  /** Cursor = row offset into the parsed feed. A restarted process re-downloads the file and continues from the offset. */
+  async listCatalogPage(cursor: string | null, pageSize: number): Promise<CatalogPage> {
+    const all = await this.ensure();
+    const off = cursor ? Number(cursor) : 0;
+    if (!Number.isInteger(off) || off < 0) throw new SupplierError("invalid feed cursor", this.code, false);
+    const items = all.slice(off, off + pageSize);
+    return { items, nextCursor: off + items.length >= all.length ? null : String(off + items.length) };
+  }
+
+  async probeConnection(): Promise<ConnectionProbe> {
+    try {
+      const products = await this.load();
+      return products.length > 0
+        ? { ok: true, message: `Feed readable: ${products.length} valid products` }
+        : { ok: false, message: "Feed read but no valid products found; check the field mapping" };
+    } catch (e) {
+      return { ok: false, message: (e as Error).message };
+    }
   }
   async createOrder(_req: SupplierOrderRequest): Promise<SupplierOrderResult> {
     throw new SupplierError("feed suppliers cannot receive orders; place the order with the supplier manually", this.code, false);

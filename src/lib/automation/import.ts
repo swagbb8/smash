@@ -22,7 +22,7 @@ export interface ImportReport {
 export async function importFromSupplier(
   db: PrismaClient,
   adapter: SupplierAdapter,
-  opts: { keywords?: string[]; pagesPerKeyword?: number; pageSize?: number; policy?: PricingPolicy; deadline?: number } = {},
+  opts: { keywords?: string[]; pagesPerKeyword?: number; pageSize?: number; policy?: PricingPolicy; deadline?: number; startCursor?: string | null; onCursor?: (next: string | null) => Promise<void> } = {},
 ): Promise<ImportReport> {
   const policy = opts.policy ?? (await getPricingPolicy(db));
   const report: ImportReport = { supplier: adapter.code, scanned: 0, published: 0, excluded: 0, merged: 0, errors: [] };
@@ -31,6 +31,31 @@ export async function importFromSupplier(
     update: {},
     create: { code: adapter.code, name: adapter.name, enabled: true },
   });
+
+  // Cursor-based walk (adapters that expose listCatalogPage): uncapped, full detail per page, resumable.
+  if (adapter.listCatalogPage && !opts.keywords?.length) {
+    let cursor = opts.startCursor ?? null;
+    for (;;) {
+      if (opts.deadline && Date.now() > opts.deadline) {
+        report.errors.push({ message: "time budget reached; the next run continues the import" });
+        return report;
+      }
+      let page;
+      try {
+        page = await adapter.listCatalogPage(cursor, opts.pageSize ?? 50);
+      } catch (e) {
+        report.errors.push({ message: `catalogue page failed: ${(e as Error).message}; the next run resumes from the saved cursor` });
+        return report; // cursor is kept
+      }
+      for (const d of page.items) {
+        report.scanned++;
+        try { await upsertDetail(db, adapter, supplier.id, d, policy, report); } catch (e) { report.errors.push({ externalId: d.externalId, message: (e as Error).message }); }
+      }
+      cursor = page.nextCursor;
+      await opts.onCursor?.(cursor);
+      if (cursor === null) return report;
+    }
+  }
 
   const keywords = opts.keywords?.length ? opts.keywords : [""];
   for (const keyword of keywords) {
