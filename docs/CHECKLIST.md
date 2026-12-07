@@ -106,3 +106,9 @@ Merged + verified (verify-all: 541 tests, build, all browser suites): automation
 Still running (stopped at limit, resume after 11:30 CT, check-in scheduled 11:35): compliance (was at final verify), testing (failure probes, 1M benchmark), automation (follow-ups 1-14: reliability/suspension in progress).
 Known gaps: two alert systems (ops /admin/alerts vs AutomationAlert) to unify; supplier.suspended alert has no source until automation lands; live provider/API behaviour untested (no credentials).
 Next: merge compliance, testing, automation follow-ups; final verify; write docs/LAUNCH_CHECKLIST.md and production-readiness audit.
+
+## Checkpoint (2026-12-07 10:00) — all 13 workstreams merged
+verify-all: 704 tests, build, 13 browser suites ALL PASSED. Neon project `smash` (round-cake-10935646, aws-us-east-2, free plan) claimed into org-super-forest-48296149; schema applied via scripts/neon-migrate.mjs (20 migrations, 67 tables); connection strings in .env.neon (gitignored, chmod 600). Shell cannot reach Neon on 5432; use the websocket helper.
+Launch guide + readiness audit: Claude doc https://claude.ai/artifact/QRcwtb6NRafvu9SDrBz2VM
+Next (needs owner OK): test-mode preview deploy to owner's Netlify (Neon pooled URL, STORE_MODE sandbox). Then owner connects accounts in /admin/setup.
+Unverified live: all supplier APIs, Stripe, email providers, Netlify deploy/cron, Docker/systemd.

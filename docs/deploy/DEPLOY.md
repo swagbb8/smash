@@ -8,7 +8,7 @@ Nothing here has been run against a real host. It records what exists in the rep
 | File | Purpose | Verified how |
 | --- | --- | --- |
 | `netlify.toml` | Build (`prisma generate` + `next build`), Prisma engine bundling, no-store API headers | TOML parses; **not deployed to Netlify** |
-| `netlify/functions/cron-tick.mjs` | Scheduled function (every 5 min) that fires `/api/cron?mode=fulfil|retry|tracking|sync` | `node --check`; **not run on Netlify** |
+| `netlify/functions/cron-tick.mjs` | Scheduled function (every 5 min) that fires `/api/cron?mode=due` (each job runs on its own schedule) | `node --check`; **not run on Netlify** |
 | `Dockerfile` | One image for web and worker | **Not built** (no Docker daemon in the build environment) |
 | `docker-compose.yml` | db + migrate + web + worker (+ `backup` profile) | `docker compose config` passes; **not started** |
 | `deploy/systemd/*` | web, worker, backup and restore-test units and timers | `systemd-analyze verify` (only "binary not at this path" notes, adjust `ExecStart` paths) |
