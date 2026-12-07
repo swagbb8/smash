@@ -53,6 +53,7 @@ export interface ActualInput {
   supplierOrders: BookedSupplierOrder[];
   stripeFeeCents: number | null;   // set only from a Stripe balance transaction
   estimatedFeeCents: number;       // used when Stripe has not supplied the fee
+  recoveredCents?: number;         // supplier claim money recovered for this order; reduces its cost
 }
 
 export interface OrderActual {
@@ -64,6 +65,7 @@ export interface OrderActual {
   productCostCents: number;
   paymentFeeCents: number;
   paymentFeeSource: "STRIPE" | "ESTIMATED";
+  recoveredCents: number;           // supplier claim recoveries credited to this order
   profitCents: number | null;       // null until the supplier cost is booked
 }
 
@@ -75,7 +77,8 @@ export function actualOrderProfit(i: ActualInput): OrderActual {
   const productCostCents = supplierCostCents - shippingPaidCents;
   const fromStripe = i.stripeFeeCents !== null;
   const paymentFeeCents = fromStripe ? i.stripeFeeCents! : i.estimatedFeeCents;
-  const profitCents = booked ? i.revenueCents - i.refundedCents - supplierCostCents - paymentFeeCents : null;
+  const recoveredCents = i.recoveredCents ?? 0;
+  const profitCents = booked ? i.revenueCents - i.refundedCents - supplierCostCents + recoveredCents - paymentFeeCents : null;
   return {
     booked,
     revenueCents: i.revenueCents,
@@ -85,6 +88,7 @@ export function actualOrderProfit(i: ActualInput): OrderActual {
     productCostCents,
     paymentFeeCents,
     paymentFeeSource: fromStripe ? "STRIPE" : "ESTIMATED",
+    recoveredCents,
     profitCents,
   };
 }
@@ -112,7 +116,7 @@ export async function recordEstimatedProfit(db: PrismaClient, orderId: string, p
     productCostCents += route.costCents * item.quantity;
     shippingCents += route.shippingCents * item.quantity;
   }
-  const e = estimateOrderProfit({ revenueCents: order.totalCents, productCostCents, shippingCents, routed, policy: p });
+  const e = estimateOrderProfit({ revenueCents: order.totalCents - order.taxCents, productCostCents, shippingCents, routed, policy: p });
   return db.orderProfit.upsert({
     where: { orderId },
     update: {},
@@ -174,9 +178,10 @@ export async function loadOrderEconomics(db: PrismaClient, since?: Date): Promis
   return orders.map((o) => {
     const profit = o.profit;
     const actual = actualOrderProfit({
-      revenueCents: o.totalCents,
+      revenueCents: o.totalCents - o.taxCents, // tax collected is not revenue
       refundedCents: o.refundedCents,
       supplierOrders: o.supplierOrders,
+      recoveredCents: profit?.recoveredCents ?? 0,
       stripeFeeCents: profit?.stripeFeeCents ?? null,
       estimatedFeeCents: profit?.estPaymentFeeCents ?? paymentFeeEstimateCents(o.totalCents, policy),
     });
@@ -195,7 +200,7 @@ export async function loadOrderEconomics(db: PrismaClient, since?: Date): Promis
 }
 
 export interface EconomicsSummary {
-  actual: { orders: number; revenueCents: number; refundedCents: number; productCostCents: number; shippingPaidCents: number; paymentFeeCents: number; paymentFeeEstimatedCents: number; profitCents: number; lossOrders: number };
+  actual: { orders: number; revenueCents: number; refundedCents: number; productCostCents: number; shippingPaidCents: number; paymentFeeCents: number; paymentFeeEstimatedCents: number; recoveredCents: number; profitCents: number; lossOrders: number };
   awaitingSupplierCost: { orders: number; revenueCents: number };
   estimated: { orders: number; revenueCents: number; productCostCents: number; shippingCents: number; paymentFeeCents: number; refundAllowanceCents: number; profitCents: number };
   missingEstimate: number;
@@ -205,7 +210,7 @@ export interface EconomicsSummary {
 /** Totals for actual and estimated profit, computed separately. Only booked orders enter the actual total. */
 export function summarizeEconomics(rows: OrderEconomicsRow[]): EconomicsSummary {
   const s: EconomicsSummary = {
-    actual: { orders: 0, revenueCents: 0, refundedCents: 0, productCostCents: 0, shippingPaidCents: 0, paymentFeeCents: 0, paymentFeeEstimatedCents: 0, profitCents: 0, lossOrders: 0 },
+    actual: { orders: 0, revenueCents: 0, refundedCents: 0, productCostCents: 0, shippingPaidCents: 0, paymentFeeCents: 0, paymentFeeEstimatedCents: 0, recoveredCents: 0, profitCents: 0, lossOrders: 0 },
     awaitingSupplierCost: { orders: 0, revenueCents: 0 },
     estimated: { orders: 0, revenueCents: 0, productCostCents: 0, shippingCents: 0, paymentFeeCents: 0, refundAllowanceCents: 0, profitCents: 0 },
     missingEstimate: 0,
@@ -221,6 +226,7 @@ export function summarizeEconomics(rows: OrderEconomicsRow[]): EconomicsSummary 
       s.actual.shippingPaidCents += a.shippingPaidCents;
       s.actual.paymentFeeCents += a.paymentFeeCents;
       if (a.paymentFeeSource === "ESTIMATED") s.actual.paymentFeeEstimatedCents += a.paymentFeeCents;
+      s.actual.recoveredCents += a.recoveredCents;
       s.actual.profitCents += a.profitCents;
       if (a.profitCents < 0) s.actual.lossOrders++;
     } else {

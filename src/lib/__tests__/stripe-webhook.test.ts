@@ -186,11 +186,11 @@ describe("Stripe webhook: retries after a failed attempt", () => {
     await handleStripeEvent(db, checkoutEvent("evt_pay_exp", "cs_exp_2"), noFulfil);
 
     expect(await handleStripeEvent(db, expiredEvent("evt_exp_1", "cs_exp_1"), noFulfil)).toMatchObject({ status: "PROCESSED" });
-    expect((await db.order.findUniqueOrThrow({ where: { id: unpaid.id } })).status).toBe("FAILED");
+    expect((await db.order.findUniqueOrThrow({ where: { id: unpaid.id } })).status).toBe("EXPIRED");
     expect(await db.orderEvent.count({ where: { orderId: unpaid.id, type: "EXPIRED" } })).toBe(1);
 
     expect(await handleStripeEvent(db, expiredEvent("evt_exp_2", "cs_exp_2"), noFulfil)).toMatchObject({ status: "IGNORED" });
     expect((await db.order.findUniqueOrThrow({ where: { id: paid.id } })).status).toBe("PAID");
-    expect(await handleStripeEvent(db, expiredEvent("evt_exp_3", "cs_exp_1"), noFulfil)).toMatchObject({ status: "IGNORED", detail: "order already FAILED" });
+    expect(await handleStripeEvent(db, expiredEvent("evt_exp_3", "cs_exp_1"), noFulfil)).toMatchObject({ status: "IGNORED", detail: "order already EXPIRED" });
   });
 });

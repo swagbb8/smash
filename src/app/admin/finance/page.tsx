@@ -55,6 +55,7 @@ export default async function AdminFinance({ searchParams }: { searchParams: Pro
               <tr className="border-t"><td className="py-2">Supplier product cost</td><td className="text-right">{money(-s.actual.productCostCents)}</td></tr>
               <tr className="border-t"><td className="py-2">Shipping paid to suppliers</td><td className="text-right">{money(-s.actual.shippingPaidCents)}</td></tr>
               <tr className="border-t"><td className="py-2">Payment fees</td><td className="text-right">{money(-s.actual.paymentFeeCents)}</td></tr>
+              <tr className="border-t"><td className="py-2">Supplier claims recovered</td><td className="text-right">{money(s.actual.recoveredCents)}</td></tr>
               <tr className="border-t"><td className="py-2 pl-4 text-neutral-500">of which estimated (no Stripe fee yet)</td><td className="text-right text-neutral-500">{money(s.actual.paymentFeeEstimatedCents)}</td></tr>
               <tr className="border-t-2 font-bold"><td className="py-2">Actual profit</td><td className="text-right">{money(s.actual.profitCents)}</td></tr>
               <tr className="border-t"><td className="py-2">Loss-making orders</td><td className="text-right">{s.actual.lossOrders}</td></tr>

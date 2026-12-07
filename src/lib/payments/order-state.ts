@@ -5,27 +5,31 @@ export type OrderDb = PrismaClient | Prisma.TransactionClient;
 
 /**
  * The only legal order status changes. Anything not listed is refused.
- * Notes on names: the fulfilling state is SUBMITTED_TO_SUPPLIER (there is no FULFILLING value).
- * An expired checkout session ends in FAILED, recorded with an EXPIRED event.
- * Refunds are only allowed from shipped states, as specified.
- * CANCELLED has no entry point yet, so it is unreachable.
+ * Notes on names: the fulfilling state is SUBMITTED_TO_SUPPLIER (there is no FULFILLING value; it would
+ * duplicate this one). An expired checkout session ends in EXPIRED; FAILED is reserved for a payment that
+ * did not complete. Refunds that need a status change are only allowed from shipped states. A cancellation
+ * (CANCELLED) is allowed only before anything has shipped, and CANCELLED is terminal.
  */
 export const ORDER_TRANSITIONS: Readonly<Record<OrderStatus, readonly OrderStatus[]>> = {
-  PENDING_PAYMENT: ["PAID", "FAILED"],
-  PAID: ["SUBMITTED_TO_SUPPLIER", "ON_HOLD", "PARTIALLY_SHIPPED", "SHIPPED", "DELIVERED"],
-  SUBMITTED_TO_SUPPLIER: ["ON_HOLD", "PARTIALLY_SHIPPED", "SHIPPED", "DELIVERED"],
-  ON_HOLD: ["PAID", "SUBMITTED_TO_SUPPLIER"],
+  PENDING_PAYMENT: ["PAID", "FAILED", "EXPIRED"],
+  PAID: ["SUBMITTED_TO_SUPPLIER", "ON_HOLD", "PARTIALLY_SHIPPED", "SHIPPED", "DELIVERED", "CANCELLED"],
+  SUBMITTED_TO_SUPPLIER: ["ON_HOLD", "PARTIALLY_SHIPPED", "SHIPPED", "DELIVERED", "CANCELLED"],
+  ON_HOLD: ["PAID", "SUBMITTED_TO_SUPPLIER", "CANCELLED"],
   PARTIALLY_SHIPPED: ["SHIPPED", "DELIVERED", "PARTIALLY_REFUNDED", "REFUNDED"],
   SHIPPED: ["DELIVERED", "PARTIALLY_REFUNDED", "REFUNDED"],
   DELIVERED: ["PARTIALLY_REFUNDED", "REFUNDED"],
   PARTIALLY_REFUNDED: ["REFUNDED"],
   REFUNDED: [],
   FAILED: [],
+  EXPIRED: [],
   CANCELLED: [],
 };
 
 /** States from which a refund may be issued (any shipped state, including a partial refund already made). */
 export const REFUNDABLE_STATUSES: readonly OrderStatus[] = ["PARTIALLY_SHIPPED", "SHIPPED", "DELIVERED", "PARTIALLY_REFUNDED"];
+
+/** Orders that have not shipped and whose payment is still held: money may be returned in full by cancelling. */
+export const CANCELLABLE_STATUSES: readonly OrderStatus[] = ["PAID", "ON_HOLD", "SUBMITTED_TO_SUPPLIER"];
 
 /** Strict check: a self-transition is not a transition. transitionOrder treats it as a no-op instead. */
 export function canTransition(from: OrderStatus, to: OrderStatus): boolean {

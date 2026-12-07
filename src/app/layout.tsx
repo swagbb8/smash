@@ -105,7 +105,8 @@ export default async function RootLayout({ children }: { children: React.ReactNo
             <nav aria-label="Help" className="flex flex-col items-start">
               <p className="mb-1 font-semibold text-neutral-900">Help</p>
               <Link href="/track" className={`${linkClass} -ml-2 flex`}>Order tracking</Link>
-              <a href={`mailto:${brand.supportEmail}`} className={`${linkClass} -ml-2 flex`}>Contact {brand.supportEmail}</a>
+              <Link href="/contact" className={`${linkClass} -ml-2 flex`}>Contact us</Link>
+              <a href={`mailto:${brand.supportEmail}`} className={`${linkClass} -ml-2 flex`}>{brand.supportEmail}</a>
             </nav>
             <nav aria-label="Policies" className="flex flex-col items-start">
               <p className="mb-1 font-semibold text-neutral-900">Policies</p>

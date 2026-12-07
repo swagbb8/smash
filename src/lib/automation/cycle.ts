@@ -6,6 +6,7 @@ import { repriceCatalog } from "./reprice";
 import { submitOrderToSuppliers, retryDueSupplierOrders, syncTracking } from "./fulfillment";
 import { retryStripeEvents } from "../payments/stripe-events";
 import { refreshTrendScores } from "../storefront/trending";
+import { runReturnsSweep } from "../returns/sweep";
 import { withRateBudget, pruneRateWindows } from "./rate";
 import { detectStuckOrders } from "./stuck";
 import { pruneAutomationData, recoverStaleLeases } from "./jobs";
@@ -71,6 +72,7 @@ export async function runJob(job: JobName, opts: { discoverBudgetMs?: number; sy
     result = {
       stripe: await isolate("stripe", retryStripeEvents(db, stripeDeps)),
       suppliers: await isolate("suppliers", retryDueSupplierOrders(db, adapters, controls)),
+      returns: await isolate("returns", runReturnsSweep(db, adapters)),
     };
   } else {
     result = await isolate("tracking", syncTracking(db, adapters));
