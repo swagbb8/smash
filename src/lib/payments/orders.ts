@@ -4,6 +4,7 @@ import type Stripe from "stripe";
 import type { PreparedCheckout } from "./checkout";
 import { canTransition, transitionOrder, type OrderDb } from "./order-state";
 import { recordEstimatedProfit } from "../finance/profit";
+import { queueLatePaymentNotice, queueOrderConfirmation } from "../email/events";
 
 export function newOrderNumber(): string {
   const d = new Date();
@@ -66,6 +67,7 @@ export async function markOrderPaid(db: PrismaClient, session: Stripe.Checkout.S
     const order = await tx.order.findUniqueOrThrow({ where: { id: found.id }, select: { id: true, status: true, email: true, couponCode: true, totalCents: true } });
     if (order.status === "FAILED") {
       await tx.orderEvent.create({ data: { orderId: order.id, type: "ATTENTION", message: "payment received for a checkout that already expired; review before fulfilling" } });
+      await queueLatePaymentNotice(tx, { orderId: order.id, email: email ?? order.email });
       return { orderId: order.id, changed: false };
     }
     if (order.status !== "PENDING_PAYMENT") return { orderId: order.id, changed: false };
@@ -92,6 +94,8 @@ export async function markOrderPaid(db: PrismaClient, session: Stripe.Checkout.S
       const ok = await redeemCoupon(tx, order.couponCode);
       if (!ok) await tx.orderEvent.create({ data: { orderId: order.id, type: "NOTE", message: `coupon ${order.couponCode} reached its limit before payment; review this order` } });
     }
+    // The confirmation email is one outbox row written in this transaction: it exists if and only if the payment commits.
+    await queueOrderConfirmation(tx, { orderId: order.id, email: email ?? order.email });
     if (opts.afterWrites) await opts.afterWrites();
     return { orderId: order.id, changed: true };
   });

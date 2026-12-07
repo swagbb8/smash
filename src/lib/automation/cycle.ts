@@ -6,15 +6,20 @@ import { repriceCatalog } from "./reprice";
 import { submitOrderToSuppliers, retryDueSupplierOrders, syncTracking } from "./fulfillment";
 import { retryStripeEvents } from "../payments/stripe-events";
 import { refreshTrendScores } from "../storefront/trending";
+import { runEmailDelivery } from "../email/delivery";
+import { alertJobFailure, extractJobErrors, scanAdminAlerts } from "../email/alerts";
+import { pruneAuthTokens } from "../accounts/tokens";
 
-export type JobName = "discover" | "sync" | "reprice" | "fulfil" | "tracking" | "retry";
-export const JOB_NAMES: JobName[] = ["discover", "sync", "reprice", "fulfil", "tracking", "retry"];
+export type JobName = "discover" | "sync" | "reprice" | "fulfil" | "tracking" | "retry" | "email";
+export const JOB_NAMES: JobName[] = ["discover", "sync", "reprice", "fulfil", "tracking", "retry", "email"];
 
 /**
  * Runs one automation job for every enabled supplier. Each supplier and each order is isolated,
  * so one failure is recorded and the rest continue. Nothing runs during an emergency shutdown.
  */
 export async function runJob(job: JobName, opts: { discoverBudgetMs?: number } = {}) {
+  // Email delivery is not supplier spending, so an emergency shutdown must not stop password resets or receipts.
+  if (job === "email") return runEmailJob();
   const controls = await getControls();
   if (controls.emergencyShutdown) return { job, skipped: "emergency shutdown active" };
   const adapters = await getActiveAdapters();
@@ -46,5 +51,19 @@ export async function runJob(job: JobName, opts: { discoverBudgetMs?: number } =
     result = await isolate("tracking", syncTracking(db, adapters));
   }
   await db.auditLog.create({ data: { actor: "worker", action: `job.${job}`, detail: { suppliers: [...adapters.keys()], result: JSON.parse(JSON.stringify(result)) } } }).catch(() => {});
+  // Failures become one queued admin alert per job per hour. Queueing never throws into the job.
+  await alertJobFailure(db, job, extractJobErrors(result)).catch(() => {});
   return { job, result };
+}
+
+/** Sends due emails, then looks for things the owner must act on and queues alerts for them. */
+async function runEmailJob() {
+  const delivery = await runEmailDelivery(db);
+  const alerts = await scanAdminAlerts(db).catch((e) => ({ error: (e as Error).message }));
+  await pruneAuthTokens(db).catch(() => {});
+  const result = { delivery, alerts };
+  if (delivery.claimed > 0 || delivery.dead > 0) {
+    await db.auditLog.create({ data: { actor: "worker", action: "job.email", detail: JSON.parse(JSON.stringify(result)) } }).catch(() => {});
+  }
+  return { job: "email" as const, result };
 }

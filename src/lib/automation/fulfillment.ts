@@ -1,4 +1,5 @@
 import type { OrderStatus, PrismaClient } from "@prisma/client";
+import { queueDelivered, queueShipped } from "../email/events";
 import type { SupplierAdapter } from "../supplier/types";
 import { SupplierError } from "../supplier/types";
 import { canSubmitSupplierOrder, type ControlState } from "../commerce/controls";
@@ -314,12 +315,15 @@ export async function syncTracking(db: PrismaClient, adapters: Map<string, Suppl
           },
         });
         if (!shipped) return;
-        const current = await tx.order.findUniqueOrThrow({ where: { id: so.orderId }, select: { status: true } });
+        const current = await tx.order.findUniqueOrThrow({ where: { id: so.orderId }, select: { status: true, email: true } });
+        // One "shipped" email per supplier shipment, keyed by the shipment, so repeated polls never repeat it.
+        if (so.status !== "SHIPPED") await queueShipped(tx, { orderId: so.orderId, supplierOrderId: so.id, email: current.email });
         const notYetShipped = await tx.supplierOrder.count({ where: { orderId: so.orderId, status: { notIn: ["SHIPPED", "CANCELLED"] } } });
         const target: OrderStatus = notYetShipped > 0 ? "PARTIALLY_SHIPPED" : t.status === "DELIVERED" ? "DELIVERED" : "SHIPPED";
         // Tracking can lag behind an owner refund or a later state. Skip any move the state machine refuses.
         if (current.status === target || !canTransition(current.status, target)) return;
-        await transitionOrder(tx, so.orderId, target, { type: "SHIPPED", message: `${so.supplier.code} tracking ${t.trackingNumber ?? "pending"}` });
+        const moved = await transitionOrder(tx, so.orderId, target, { type: "SHIPPED", message: `${so.supplier.code} tracking ${t.trackingNumber ?? "pending"}` });
+        if (moved.changed && target === "DELIVERED") await queueDelivered(tx, { orderId: so.orderId, email: current.email });
       });
       report.updated++;
     } catch (e) {

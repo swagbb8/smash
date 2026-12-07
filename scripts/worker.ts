@@ -11,6 +11,7 @@ const SCHEDULE: Record<JobName, number> = {
   reprice: 60 * 60_000,
   tracking: 30 * 60_000,
   retry: 2 * 60_000,
+  email: 60_000,
   discover: 6 * 60 * 60_000,
 };
 

@@ -1,6 +1,7 @@
 import type { PrismaClient } from "@prisma/client";
 import type Stripe from "stripe";
 import { REFUNDABLE_STATUSES, transitionOrder, canTransition } from "./order-state";
+import { queueRefundIssued } from "../email/events";
 
 export class RefundError extends Error {
   constructor(message: string) {
@@ -91,6 +92,7 @@ export async function issueRefund(db: PrismaClient, input: IssueRefundInput): Pr
   await db.$transaction(async (tx) => {
     await tx.refund.update({ where: { id: reserved.id }, data: { status: "SUCCEEDED", stripeRefundId: stripeRefund.id } });
     await tx.orderEvent.create({ data: { orderId: order.id, type: "REFUND", message: `refunded ${input.amountCents} cents (${stripeRefund.id}): ${input.reason || "no reason given"}` } });
+    await queueRefundIssued(tx, { refundId: reserved.id, email: order.email });
   });
   const after = await db.order.findUniqueOrThrow({ where: { id: order.id } });
   const target = after.refundedCents >= after.totalCents ? "REFUNDED" : "PARTIALLY_REFUNDED";
