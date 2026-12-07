@@ -100,3 +100,9 @@ Blockers needing the owner: supplier credentials (CJ, Printful, etc.), Stripe te
 - Notifications worker also owns owner alert emails (needs_attention immediately, warnings in daily digest, dedupe) via queueOwnerAlert.
 - Still running: suppliers, testing, deploy, compliance, notifications, returns.
 - After all merge: verify-all, mobile+desktop browser pass, final launch checklist (docs/LAUNCH_CHECKLIST.md). Drink Lab deferred.
+
+## Checkpoint (2026-12-07 07:25)
+Merged + verified (verify-all: 541 tests, build, all browser suites): automation, suppliers, deploy, returns, notifications (+ lead wiring: support replies and return instructions via outbox; refund email in finalizeRefundSuccess; worker starts after stored settings load; Netlify tick uses mode=due; verify-all supplies SECRETS_KEY).
+Still running (stopped at limit, resume after 11:30 CT, check-in scheduled 11:35): compliance (was at final verify), testing (failure probes, 1M benchmark), automation (follow-ups 1-14: reliability/suspension in progress).
+Known gaps: two alert systems (ops /admin/alerts vs AutomationAlert) to unify; supplier.suspended alert has no source until automation lands; live provider/API behaviour untested (no credentials).
+Next: merge compliance, testing, automation follow-ups; final verify; write docs/LAUNCH_CHECKLIST.md and production-readiness audit.

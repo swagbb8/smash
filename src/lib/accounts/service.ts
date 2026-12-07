@@ -1,6 +1,8 @@
 import type { PrismaClient } from "@prisma/client";
 import { hashPassword, passwordProblem, verifyPassword } from "./password";
 import { clearFailures, countFailure, lockedUntil } from "../security/throttle";
+import { queueWelcome } from "../email/events";
+import { requestEmailVerification } from "./tokens";
 
 export type AccountResult = { ok: true; customerId: string } | { ok: false; error: string };
 export interface RequestContext { ip?: string | null }
@@ -30,6 +32,13 @@ export async function signUp(db: PrismaClient, input: { email: string; password:
     return { ok: false, error: SIGNUP_REFUSED };
   }
   const c = await db.customer.create({ data: { email, passwordHash, name: input.name?.trim().slice(0, 80) || null } });
+  // Welcome and verification emails are queued, never sent here. A queueing problem must not fail sign-up.
+  try {
+    await queueWelcome(db, { customerId: c.id, email: c.email });
+    await requestEmailVerification(db, c.id);
+  } catch (e) {
+    console.error("sign-up emails not queued:", (e as Error).message);
+  }
   return { ok: true, customerId: c.id };
 }
 

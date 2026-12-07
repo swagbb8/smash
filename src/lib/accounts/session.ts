@@ -25,7 +25,7 @@ export async function currentCustomer(db: PrismaClient) {
   if (!token) return null;
   const s = await db.customerSession.findUnique({ where: { tokenHash: hash(token) }, include: { customer: true } });
   if (!s || s.expiresAt < new Date()) return null;
-  return { id: s.customer.id, email: s.customer.email, name: s.customer.name };
+  return { id: s.customer.id, email: s.customer.email, name: s.customer.name, emailVerified: !!s.customer.emailVerifiedAt };
 }
 
 export async function endCustomerSession(db: PrismaClient) {

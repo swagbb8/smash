@@ -1,5 +1,4 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
-import { queueOwnerAlert } from "./owner-notify";
 
 type Client = PrismaClient | Prisma.TransactionClient;
 export type AlertSeverity = "info" | "warning" | "needs_attention";
@@ -20,8 +19,7 @@ const DEFAULT_SEVERITY: Record<string, AlertSeverity> = {
 
 /**
  * Opens an alert, or bumps the existing open one with the same dedupeKey, so a repeating problem is one alert with
- * a growing count rather than hundreds of rows. A newly opened alert with notifyOwner (default: needs_attention)
- * is handed to the owner-notify hook once.
+ * a growing count rather than hundreds of rows.
  */
 export async function raiseAlert(
   db: Client,
@@ -33,9 +31,11 @@ export async function raiseAlert(
   if (open) {
     return db.automationAlert.update({ where: { id: open.id }, data: { lastSeenAt: now, occurrences: { increment: 1 }, message: a.message, detail: a.detail, severity } });
   }
-  const notifyOwner = a.notifyOwner ?? severity === "needs_attention";
+  // Owner is told about warnings (daily digest) and needs_attention alerts (email); info alerts stay on the dashboard.
+  const notifyOwner = a.notifyOwner ?? severity !== "info";
   const created = await db.automationAlert.create({ data: { kind: a.kind, severity, notifyOwner, dedupeKey: a.dedupeKey, subject: a.subject, message: a.message, detail: a.detail, createdAt: now, lastSeenAt: now } });
-  if (notifyOwner) await queueOwnerAlert(created);
+  // Delivery is not done here: the notifications email job sweeps open alerts every minute and applies its rules
+  // (needs_attention by email with a 6-hour limit per key, warnings in the daily digest) through owner-notify.ts.
   return created;
 }
 

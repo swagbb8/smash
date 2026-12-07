@@ -1,4 +1,5 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
+import { queueShipped } from "../../email/events";
 import type { PrismaClient } from "@prisma/client";
 import type { CJClient } from "./client";
 import { retryDelayMs } from "../../automation/backoff";
@@ -98,6 +99,10 @@ export async function applyCJMessage(db: PrismaClient, msg: CJMessage): Promise<
       if (trackingNumber) {
         await db.supplierOrder.update({ where: { id: so.id }, data: { status: "SHIPPED" } });
         await db.order.updateMany({ where: { id: so.orderId, status: { in: ["SUBMITTED_TO_SUPPLIER", "PAID", "PARTIALLY_SHIPPED"] } }, data: { status: "SHIPPED" } });
+        if (so.status !== "SHIPPED") {
+          const o = await db.order.findUnique({ where: { id: so.orderId }, select: { email: true } });
+          if (o) await queueShipped(db, { orderId: so.orderId, supplierOrderId: so.id, email: o.email }).catch((e) => console.error("shipped email not queued:", (e as Error).message));
+        }
       }
       return await markEvent(db, msg.messageId, "PROCESSED");
     }

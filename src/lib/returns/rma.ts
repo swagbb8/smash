@@ -152,7 +152,12 @@ export async function approveReturn(db: PrismaClient, id: string, opts: { note?:
     where: { id, status: "REQUESTED" },
     data: { status: "APPROVED", approvedAt: new Date(), adminNote: opts.note ?? null, restockingFeeCents: money.feeCents, labelInstructions: buildLabelInstructions(r.number, policy) },
   });
-  if (n.count === 1) await db.orderEvent.create({ data: { orderId: r.orderId, type: "RETURN_APPROVED", message: `return ${r.number} approved` } });
+  if (n.count === 1) {
+    await db.orderEvent.create({ data: { orderId: r.orderId, type: "RETURN_APPROVED", message: `return ${r.number} approved` } });
+    const { email } = await db.order.findUniqueOrThrow({ where: { id: r.orderId }, select: { email: true } });
+    const { queueReturnInstructions } = await import("../email/events");
+    await queueReturnInstructions(db, { orderId: r.orderId, returnKey: r.number, email, steps: buildLabelInstructions(r.number, policy).split("\n"), address: policy.returnAddress || undefined });
+  }
   return n.count === 1;
 }
 
