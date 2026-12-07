@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 import { runJob, JOB_NAMES } from "@/lib/automation/cycle";
 import { cronAuthorised } from "@/lib/security/cron";
+import { captureError } from "@/lib/ops/errors";
+import { logger } from "@/lib/ops/logger";
 
 export const maxDuration = 300;
 
@@ -21,8 +23,9 @@ export async function POST(req: Request) {
   try {
     for (const j of jobs) out.push(await runJob(j, { discoverBudgetMs: 240_000 }));
   } catch (e) {
-    console.error("cron cycle failed:", (e as Error).name);
+    await captureError(e, { source: "cron", mode });
     return NextResponse.json({ error: "cycle failed" }, { status: 500 });
   }
+  logger.info("cron cycle finished", { mode, jobs: jobs.length });
   return NextResponse.json({ ok: true, mode, out });
 }
