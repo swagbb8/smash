@@ -2,8 +2,8 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { db } from "@/lib/db";
 import { money } from "@/lib/format";
-import { addToCartAction, toggleWishlistAction } from "../../actions";
-import { readVisitorId as visitorId } from "@/lib/visitor";
+import { addToCartAction } from "../../actions";
+import { SaveButton } from "@/components/Saved";
 import { currentCustomer } from "@/lib/accounts/session";
 import { sellableProductWhere } from "@/lib/storefront/visibility";
 import { readRecentSlugs } from "@/lib/storefront/recent-server";
@@ -34,14 +34,12 @@ export default async function ProductPage({ params, searchParams }: { params: Pr
   });
   if (!product) notFound();
 
-  const [vid, customer, rating, reviews, recentSlugs] = await Promise.all([
-    visitorId(),
+  const [customer, rating, reviews, recentSlugs] = await Promise.all([
     currentCustomer(db),
     productRating(db, product.id),
     db.review.findMany({ where: { productId: product.id, published: true }, orderBy: { createdAt: "desc" }, take: 20 }),
     readRecentSlugs(),
   ]);
-  const wished = vid ? !!(await db.wishlistItem.findUnique({ where: { visitorId_productId: { visitorId: vid, productId: product.id } } })) : false;
 
   // A review needs a paid order line for this product that has no review yet.
   const lines = customer
@@ -141,12 +139,7 @@ export default async function ProductPage({ params, searchParams }: { params: Pr
             <p className="rounded-lg bg-neutral-100 p-4 text-sm text-neutral-800">This item cannot be ordered right now.</p>
           )}
 
-          <form action={toggleWishlistAction}>
-            <input type="hidden" name="productId" value={product.id} />
-            <button type="submit" className="inline-flex min-h-11 w-full items-center justify-center rounded-full border border-neutral-400 px-5 text-sm font-semibold hover:border-neutral-900">
-              {wished ? "Remove from wishlist" : "Save to wishlist"}
-            </button>
-          </form>
+          <SaveButton slug={product.slug} title={product.title} />
 
           {product.variants.length > 0 ? (
             <div className="space-y-2">

@@ -1,33 +1,32 @@
-import { sellableProductWhere } from "@/lib/storefront/visibility";
+import type { Metadata } from "next";
+import Link from "next/link";
 import { db } from "@/lib/db";
-import { readVisitorId as visitorId } from "@/lib/visitor";
+import { readVisitorId } from "@/lib/visitor";
 import { ProductCard } from "@/components/ProductCard";
+import { savedSlugs } from "@/lib/storefront/saved";
+import { cardsForSlugs } from "@/lib/storefront/recommendations";
 
+export const dynamic = "force-dynamic";
+export const metadata: Metadata = { title: "Saved", robots: { index: false } };
 
-export default async function WishlistPage() {
-  const vid = await visitorId();
-  const items = vid ? await db.wishlistItem.findMany({
-    where: { visitorId: vid, product: sellableProductWhere() },
-    include: { product: { include: { variants: { orderBy: { priceCents: "asc" }, take: 1 } } } },
-    orderBy: { createdAt: "desc" },
-  }) : [];
-  if (items.length === 0) return (
-    <div className="py-16 text-center">
-      <h1 className="mb-2 text-2xl font-bold">Wishlist</h1>
-      <p className="text-neutral-500">Your wishlist is empty.</p>
-    </div>
-  );
+export default async function SavedPage() {
+  const cards = await cardsForSlugs(db, await savedSlugs(db, await readVisitorId()));
   return (
-    <div>
-      <h1 className="mb-4 text-2xl font-bold">Wishlist</h1>
-      <div className="grid grid-cols-2 gap-4 md:grid-cols-4">
-        {items.map((w) => (
-          <ProductCard key={w.id} p={{
-            slug: w.product.slug, title: w.product.title, brand: w.product.brand, image: w.product.imageUrls[0],
-            priceCents: w.product.variants[0]?.priceCents ?? 0, compareAtCents: null, rating: null, reviewCount: 0,
-          }} />
-        ))}
+    <div className="space-y-6">
+      <div>
+        <h1 className="type-wide text-[2.2rem] md:text-[3rem]">Saved</h1>
+        <p className="mt-1 text-sm text-ink/70">{cards.length === 0 ? "Tap the heart on anything you like and it lands here." : `${cards.length} item${cards.length === 1 ? "" : "s"} you saved.`}</p>
       </div>
+      {cards.length === 0 ? (
+        <div className="rounded-[28px] bg-paper p-8 text-center">
+          <p className="text-base font-semibold text-ink">Nothing saved yet</p>
+          <Link href="/?feed=popular#feed" className="mt-4 inline-flex min-h-12 items-center rounded-full bg-cobalt px-6 font-extrabold text-white hover:brightness-110">See what&apos;s popular</Link>
+        </div>
+      ) : (
+        <div className="grid grid-cols-2 gap-x-4 gap-y-8 md:grid-cols-4 lg:grid-cols-5">
+          {cards.map((c) => <ProductCard key={c.slug} p={c} />)}
+        </div>
+      )}
     </div>
   );
 }

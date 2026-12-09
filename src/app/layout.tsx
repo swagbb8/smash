@@ -1,6 +1,7 @@
 import { refreshBrand } from "@/lib/ops/brand-runtime";
 import type { Metadata, Viewport } from "next";
 import Link from "next/link";
+import { SavedProvider, SavedCount } from "@/components/Saved";
 import localFont from "next/font/local";
 import "./globals.css";
 import { brand } from "@/config/brand";
@@ -74,6 +75,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
   return (
     <html lang="en" className={archivo.variable}>
       <body style={brandStyle} className="min-h-screen bg-white font-sans text-ink antialiased">
+        <SavedProvider>
         <ServiceWorkerRegister />
         <a href="#main" className="sr-only focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-50 focus:rounded-md focus:bg-white focus:px-4 focus:py-3 focus:text-sm focus:font-semibold focus:shadow-lg">
           Skip to content
@@ -91,8 +93,9 @@ export default async function RootLayout({ children }: { children: React.ReactNo
 
             <nav aria-label="Account and cart" className="order-2 ml-auto flex items-center gap-x-0.5 md:order-3 md:ml-0">
               <Link href="/track" className="hidden min-h-11 items-center rounded-full px-3 text-sm font-semibold text-ink hover:bg-paper lg:inline-flex">Track order</Link>
-              <Link href="/wishlist" aria-label="Wishlist" className={`${navLink} w-11 justify-center px-0 lg:w-auto lg:px-3`}>
-                <span className="lg:hidden"><Icon d={HEART}/></span><span className="hidden lg:inline">Wishlist</span>
+              <Link href="/wishlist" aria-label="Saved items" className={`${navLink} relative w-11 justify-center px-0 lg:w-auto lg:px-3`}>
+                <span className="lg:hidden"><Icon d={HEART}/></span><span className="hidden lg:inline">Saved</span>
+                <SavedCount />
               </Link>
               <Link href="/account" aria-label="Account" className={`${navLink} w-11 justify-center px-0 lg:w-auto lg:px-3`}>
                 <span className="lg:hidden"><Icon d={PERSON}/></span><span className="hidden lg:inline">Account</span>
@@ -166,6 +169,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
           </p>
         </footer>
         </StoreChrome>
+        </SavedProvider>
       </body>
     </html>
   );

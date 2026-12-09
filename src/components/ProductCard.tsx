@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { money } from "@/lib/format";
 import { ProductImage } from "@/components/ProductImage";
+import { HeartButton } from "@/components/Saved";
 
 export interface CardProduct {
   slug: string;
@@ -17,6 +18,7 @@ export function ProductCard({ p }: { p: CardProduct }) {
   const onSale = p.compareAtCents !== null && p.compareAtCents > p.priceCents;
   const off = onSale ? Math.round((1 - p.priceCents / p.compareAtCents!) * 100) : 0;
   return (
+    <div className="relative h-full">
     <Link href={`/product/${p.slug}`} className="group flex h-full flex-col rounded-[20px] p-1 -m-1">
       <div className="relative aspect-square overflow-hidden rounded-2xl bg-paper">
         <ProductImage src={p.image} alt={p.title} className="mix-blend-multiply transition duration-500 group-hover:scale-[1.04]" />
@@ -38,5 +40,7 @@ export function ProductCard({ p }: { p: CardProduct }) {
         </div>
       </div>
     </Link>
+    <HeartButton slug={p.slug} title={p.title} className="absolute right-0.5 top-0.5" />
+    </div>
   );
 }

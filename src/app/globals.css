@@ -88,3 +88,7 @@ html { scroll-padding-top: 5rem; }
 /* Department chips and product rows scroll sideways on phones without a visible scrollbar. */
 .scroll-quiet { scrollbar-width: none; }
 .scroll-quiet::-webkit-scrollbar { display: none; }
+
+@keyframes heart-pop { 0% { transform: scale(.6); } 60% { transform: scale(1.25); } 100% { transform: scale(1); } }
+.heart-pop { animation: heart-pop .32s cubic-bezier(.2,.8,.3,1.3); transform-origin: center; }
+@media (prefers-reduced-motion: reduce) { .heart-pop { animation: none; } }
