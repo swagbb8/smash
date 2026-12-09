@@ -9,13 +9,16 @@ new paid services, SMASH Drink Lab stays deferred, foods/drinks/supplements stay
 ## Done
 - [x] 2026-12-07 Storefront redesign (cobalt/volt theme, wide display type, hero photo pile, department photo tiles)
 - [x] 2026-12-09 Kits: auto-built sets of products that go together, /kits pages, add a whole kit in one tap, owner hide/show
+- [x] 2026-12-09 Home feed with tabs (For you, Popular, New, Under $25, Deals), keeps loading as you scroll, department photo strip
+- [x] 2026-12-09 Readable product descriptions (About this item + Details), "Rate it" prompts after delivery and on the product page
+- [x] 2026-12-09 Free-shipping progress bar in the cart; supplier title cleanup (95 titles fixed); CJ category imports
 
 ## Next
-- [ ] Fill kits properly: CJ's keyword search is loose (it matches any word), so import by CJ category instead (map each kit slot to CJ third-level categories such as Cat Beds, Shaker Bottles, LED Strips) and rebuild kits
-- [ ] Clean supplier titles: strip marketplace noise like "Not Shipped On Weekends", "Amazon Shipping", "WalMart" from imported product names
+- [ ] More CJ category sweeps (pages 2-5 of each kit category in /tmp/cjcat-kw.txt style lists) so every kit fills; rebuild kits
+- [ ] Wishlist hearts on product cards and a "Saved" badge
+- [ ] Needs Ash's OK first (they change prices): a daily spin or check-in that gives a real coupon, kit bundle savings, buy-2-save offers. Real discounts only, each one kept above the minimum profit.
 - [ ] Product page upgrade: swipeable photo gallery, sticky add-to-cart bar on phones, delivery estimate, "Goes with" items from the same kit
 - [ ] Instant search suggestions while typing (top matches with photos)
-- [ ] Price shelves on the home page: Under $10, Under $25, Gifts
 - [ ] Kit savings: a small bundle discount at checkout when a whole kit is in the cart, only where every item keeps the minimum profit
 - [ ] Category pages: department photo banner and sub-category chips
 - [ ] "Complete the kit" suggestions in the cart
