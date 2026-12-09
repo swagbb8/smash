@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { ViewTransition, useCallback, useEffect, useRef, useState } from "react";
 import { useSaved } from "@/components/Saved";
 import { addToCartWithStateAction } from "@/app/actions";
-import type { DeckCard } from "@/lib/storefront/deck";
+import type { DeckCard, DeckMode } from "@/lib/storefront/deck";
 
 type Verdict = "smash" | "pass" | "cart";
 const PASSED_KEY = "smash:passed";
@@ -22,7 +22,7 @@ function writePassed(s: Set<string>) {
  * Smash or Pass: one product at a time, full screen. Drag right to smash (save), left to pass, up to add to cart.
  * The same three moves are buttons and arrow keys. Tapping the photo opens the product.
  */
-export function SmashDeck({ initial, nextPage: firstNext }: { initial: DeckCard[]; nextPage: number | null }) {
+export function SmashDeck({ initial, nextPage: firstNext, mode: firstMode, modes }: { initial: DeckCard[]; nextPage: number | null; mode: DeckMode; modes: { key: DeckMode; label: string }[] }) {
   const router = useRouter();
   const { saved, toggle } = useSaved();
   const [queue, setQueue] = useState<DeckCard[]>(initial);
@@ -31,6 +31,9 @@ export function SmashDeck({ initial, nextPage: firstNext }: { initial: DeckCard[
   const [toast, setToast] = useState<{ text: string; href?: string; cta?: string } | null>(null);
   const [announce, setAnnounce] = useState("");
   const nextPage = useRef(firstNext);
+  const [mode, setMode] = useState<DeckMode>(firstMode);
+  const modeRef = useRef<DeckMode>(firstMode);
+  const generation = useRef(0);
   const loading = useRef(false);
   const seen = useRef(new Set(initial.map((c) => c.slug)));
   const topEl = useRef<HTMLDivElement>(null);
@@ -47,10 +50,13 @@ export function SmashDeck({ initial, nextPage: firstNext }: { initial: DeckCard[
   const loadMore = useCallback(async () => {
     if (loading.current || nextPage.current === null) return;
     loading.current = true;
+    const gen = generation.current;
     try {
-      const r = await fetch(`/api/deck?page=${nextPage.current}`, { credentials: "same-origin" });
+      const m = modeRef.current;
+      const r = await fetch(`/api/deck?page=${nextPage.current}${m === "for-you" ? "" : `&mode=${encodeURIComponent(m)}`}`, { credentials: "same-origin" });
       if (!r.ok) throw new Error(String(r.status));
       const b = (await r.json()) as { items: DeckCard[]; next: number | null };
+      if (gen !== generation.current) return; // the shopper switched decks meanwhile
       nextPage.current = b.next;
       const passed = readPassed();
       const fresh = b.items.filter((c) => !seen.current.has(c.slug) && !passed.has(c.slug));
@@ -59,9 +65,23 @@ export function SmashDeck({ initial, nextPage: firstNext }: { initial: DeckCard[
     } catch {
       // Try again on the next card.
     } finally {
-      loading.current = false;
+      if (gen === generation.current) loading.current = false;
     }
   }, []);
+
+  function switchMode(m: DeckMode) {
+    if (m === modeRef.current || busy.current) return;
+    generation.current += 1;
+    loading.current = false;
+    modeRef.current = m;
+    setMode(m);
+    nextPage.current = 1;
+    seen.current = new Set();
+    setQueue([]);
+    setProgress(0);
+    try { window.history.replaceState(null, "", m === "for-you" ? "/smash" : `/smash?mode=${encodeURIComponent(m)}`); } catch { /* fine */ }
+    setAnnounce(`${modes.find((x) => x.key === m)?.label ?? "New"} deck`);
+  }
 
   useEffect(() => { if (queue.length < 6) void loadMore(); }, [queue.length, loadMore]);
 
@@ -257,6 +277,15 @@ export function SmashDeck({ initial, nextPage: firstNext }: { initial: DeckCard[
             <span key={smashed} className={smashed ? "count-pop" : ""}>{saved.size}</span> smashed
           </Link>
         </div>
+      </div>
+
+      <div className="scroll-quiet -mx-4 mt-3 flex shrink-0 gap-2 overflow-x-auto px-4 md:-mx-6 md:px-6" role="group" aria-label="Pick a deck">
+        {modes.map((m) => (
+          <button key={m.key} type="button" onClick={() => switchMode(m.key)} aria-pressed={mode === m.key}
+            className={`inline-flex min-h-10 shrink-0 items-center whitespace-nowrap rounded-full px-4 text-sm font-bold transition active:scale-95 ${mode === m.key ? "bg-volt text-ink" : "bg-white/10 text-white hover:bg-white/20"}`}>
+            {m.label}
+          </button>
+        ))}
       </div>
 
       <div className="relative mt-3 flex-1">

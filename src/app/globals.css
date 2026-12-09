@@ -126,3 +126,7 @@ html { scroll-padding-top: 5rem; }
 .sheet.sheet-open { transform: none; }
 @media (min-width: 48rem) { .sheet { transform: translateX(calc(100% + 2rem)); } .sheet.sheet-open { transform: none; } }
 @media (prefers-reduced-motion: reduce) { .sheet { transition: none; } }
+
+@keyframes suggest-in { from { opacity: 0; transform: translateY(-6px) scale(.99); } to { opacity: 1; transform: none; } }
+.suggest-in { animation: suggest-in 160ms cubic-bezier(.2,.8,.3,1); transform-origin: top center; }
+@media (prefers-reduced-motion: reduce) { .suggest-in { animation: none; } }

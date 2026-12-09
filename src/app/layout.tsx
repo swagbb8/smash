@@ -12,6 +12,7 @@ import { departmentCovers } from "@/lib/storefront/department-covers";
 import ServiceWorkerRegister from "@/components/ServiceWorkerRegister";
 import StoreChrome from "@/components/StoreChrome";
 import { TabBar } from "@/components/TabBar";
+import { SearchBox } from "@/components/SearchBox";
 
 // Archivo (SIL Open Font License), variable in weight and width. Bundled locally so builds never depend on a font CDN.
 const archivo = localFont({
@@ -93,24 +94,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
               ) : <span className="type-wordmark">{brand.logoText}</span>}
             </Link>
 
-            <form action="/shop" role="search" className="flex min-w-0 flex-1 md:max-w-2xl">
-              <label htmlFor="site-search" className="sr-only">Search products</label>
-              <div className="flex h-11 w-full items-center rounded-full bg-paper pl-3 pr-1 ring-1 ring-transparent focus-within:bg-white focus-within:ring-2 focus-within:ring-cobalt md:h-12 md:pl-4">
-                <span className="text-ink/60"><Icon d={SEARCH}/></span>
-                <input
-                  id="site-search"
-                  name="q"
-                  type="search"
-                  autoComplete="off"
-                  enterKeyHint="search"
-                  placeholder="Search anything"
-                  className="h-full min-w-0 flex-1 bg-transparent px-2 text-base text-ink placeholder:text-ink/55 focus:outline-none md:px-3 md:text-sm"
-                />
-                <button type="submit" className="hidden h-10 shrink-0 rounded-full bg-ink px-5 text-sm font-bold text-white hover:bg-cobalt md:block">
-                  Search
-                </button>
-              </div>
-            </form>
+            <SearchBox icon={<Icon d={SEARCH}/>} />
 
             <nav aria-label="Account and cart" className="flex shrink-0 items-center gap-x-0.5">
               <Link href="/track" className="hidden min-h-11 items-center rounded-full px-3 text-sm font-semibold text-ink hover:bg-paper lg:inline-flex">Track order</Link>
