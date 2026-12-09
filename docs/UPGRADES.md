@@ -7,6 +7,7 @@ Ground rules for every run: preview only (never remove the password or go public
 new paid services, SMASH Drink Lab stays deferred, foods/drinks/supplements stay held until labels are reviewed.
 
 ## Done
+- 2026-12-09: Daily spin — one free spin a day, real single-use codes (5/10/15%, $20 min, 48h), profit guard caps the discount at the minimum-profit floor; /spin page, home banner, header chip, cart prefill.
 - [x] 2026-12-07 Storefront redesign (cobalt/volt theme, wide display type, hero photo pile, department photo tiles)
 - [x] 2026-12-09 Kits: auto-built sets of products that go together, /kits pages, add a whole kit in one tap, owner hide/show
 - [x] 2026-12-09 Home feed with tabs (For you, Popular, New, Under $25, Deals), keeps loading as you scroll, department photo strip

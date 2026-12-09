@@ -76,6 +76,14 @@ export async function prepareCheckout(db: PrismaClient, lines: CheckoutLine[], o
     });
     discount = q.discountCents;
     couponCode = q.code;
+    if (q.profitGuard) {
+      // Spin codes never push an item below the minimum profit: the discount is capped at the safe headroom.
+      const { safeDiscountHeadroomCents } = await import("../promotions/profit-guard");
+      const policy = await getPricingPolicy(db);
+      const headroom = await safeDiscountHeadroomCents(db, out.map((l) => ({ variantId: l.variantId, quantity: l.quantity, unitPriceCents: l.unitPriceCents })), policy);
+      discount = Math.min(discount, headroom);
+      if (discount <= 0) throw new CustomerFacingError("This spin code can't be used on the items in your cart.");
+    }
   }
   let tax = computeTax({ mode: "OFF", taxableCents: 0, rates: [] });
   if (settings.taxMode === "TABLE") {

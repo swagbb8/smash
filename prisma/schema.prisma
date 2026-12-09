@@ -253,7 +253,23 @@ model Coupon {
   active           Boolean   @default(true)
   firstOrderOnly   Boolean   @default(false)
   categoryIds      String[]  @default([])
+  // When true, the discount is capped so every item still earns the minimum profit (daily-spin codes).
+  profitGuard      Boolean   @default(false)
   createdAt        DateTime  @default(now())
+}
+
+// One daily-spin result per visitor per day. The prize is a real single-use coupon.
+model SpinResult {
+  id         String   @id @default(cuid())
+  visitorKey String   // SHA-256 of the visitor cookie id
+  ipHash     String   // SHA-256 of the client address, to limit spins per network per day
+  day        String   // UTC date, YYYY-MM-DD
+  percent    Int
+  couponCode String
+  createdAt  DateTime @default(now())
+
+  @@unique([visitorKey, day])
+  @@index([ipHash, day])
 }
 
 model CustomerSession {

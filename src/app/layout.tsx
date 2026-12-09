@@ -126,6 +126,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
             <ul className="scroll-quiet mx-auto flex max-w-7xl gap-2 overflow-x-auto px-4 pb-3">
               <li className="shrink-0"><Link href="/shop" className="inline-flex min-h-10 items-center whitespace-nowrap rounded-full bg-ink px-4 text-sm font-semibold text-white">All</Link></li>
               <li className="shrink-0"><Link href="/kits" className="inline-flex min-h-10 items-center whitespace-nowrap rounded-full bg-volt px-4 text-sm font-bold text-ink">Kits</Link></li>
+              <li className="shrink-0"><Link href="/spin" className="inline-flex min-h-10 items-center whitespace-nowrap rounded-full bg-cobalt px-4 text-sm font-bold text-white">Daily spin</Link></li>
               {navDepartments.map((c) => (
                 <li key={c.slug} className="shrink-0">
                   <Link href={`/shop?category=${c.slug}`} className="inline-flex min-h-10 items-center whitespace-nowrap rounded-full border border-line px-4 text-sm font-medium text-ink hover:border-ink">

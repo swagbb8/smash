@@ -12,6 +12,7 @@ export interface Coupon {
   active: boolean;
   firstOrderOnly?: boolean;
   categoryIds?: string[];            // if set, discount applies only to these categories
+  profitGuard?: boolean;             // cap the discount so every item keeps the minimum profit (checked at checkout)
 }
 
 export interface CartForCoupon {

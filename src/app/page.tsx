@@ -172,6 +172,14 @@ export default async function HomePage({ searchParams }: { searchParams: Promise
         </section>
       ) : null}
 
+      <Link href="/spin" className="on-dark group flex items-center justify-between gap-4 rounded-[28px] bg-ink px-6 py-5 text-white hover:bg-cobalt">
+        <span>
+          <span className="type-wide block text-[1.5rem] leading-none sm:text-[1.9rem]">Spin for up to 15% off</span>
+          <span className="mt-1.5 block text-sm text-white/75">One free spin every day. Every spin wins a code.</span>
+        </span>
+        <span aria-hidden="true" className="flex h-14 w-14 shrink-0 items-center justify-center rounded-full bg-volt text-2xl font-black text-ink transition group-hover:rotate-90">%</span>
+      </Link>
+
       <section id="feed" aria-labelledby="feed-heading" className="scroll-mt-40">
         <h2 id="feed-heading" className="sr-only">{more.label}</h2>
         <FeedTabs active={feed} available={available} />

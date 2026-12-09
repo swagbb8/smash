@@ -67,7 +67,7 @@ describe("coupon admin persistence", () => {
     const created = await createCoupon(db, draft.value);
     expect(created.ok).toBe(true);
     const q = await quoteCoupon(db, "admin10", { subtotalCents: 2000, isFirstOrder: true, lines: [{ lineCents: 2000 }] });
-    expect(q).toEqual({ code: "ADMIN10", discountCents: 200 });
+    expect(q).toEqual({ code: "ADMIN10", discountCents: 200, profitGuard: false });
   });
 
   it("refuses a duplicate code with a clear message", async () => {

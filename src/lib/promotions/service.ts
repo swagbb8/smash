@@ -17,6 +17,7 @@ export async function loadCoupon(db: PrismaClient, rawCode: string): Promise<Cou
     active: row.active,
     firstOrderOnly: row.firstOrderOnly,
     categoryIds: row.categoryIds.length ? row.categoryIds : undefined,
+    profitGuard: row.profitGuard,
   };
 }
 
@@ -25,11 +26,11 @@ export async function quoteCoupon(
   db: PrismaClient,
   rawCode: string,
   cart: { subtotalCents: number; lines: { categoryId?: string; lineCents: number }[]; isFirstOrder: boolean; isGuest?: boolean },
-): Promise<{ code: string; discountCents: number }> {
+): Promise<{ code: string; discountCents: number; profitGuard: boolean }> {
   const coupon = await loadCoupon(db, rawCode);
   const r = applyCoupon(coupon, cart);
   if (!r.ok) throw new CustomerFacingError(r.reason);
-  return { code: coupon!.code, discountCents: r.discountCents };
+  return { code: coupon!.code, discountCents: r.discountCents, profitGuard: coupon!.profitGuard === true };
 }
 
 /**

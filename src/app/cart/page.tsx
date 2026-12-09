@@ -13,7 +13,7 @@ import { ProductImage } from "@/components/ProductImage";
 // Standard shipping used only if the quote itself cannot be built (for example an item just went out of stock).
 const STANDARD_SHIPPING_CENTS = 599;
 
-export default async function CartPage({ searchParams }: { searchParams: Promise<{ state?: string; kit?: string; added?: string }> }) {
+export default async function CartPage({ searchParams }: { searchParams: Promise<{ state?: string; kit?: string; added?: string; coupon?: string }> }) {
   const sp = await searchParams;
   const state = sp.state && isUsState(sp.state) ? sp.state.toUpperCase() : "";
   const lines = await getCartLines(await visitorId());
@@ -134,7 +134,7 @@ export default async function CartPage({ searchParams }: { searchParams: Promise
           <form action="/api/checkout" method="post" className="space-y-3 border-t border-neutral-300 pt-4">
             <label className="block text-sm font-medium">
               Coupon code (optional)
-              <input name="coupon" maxLength={64} autoComplete="off" className="mt-1 h-11 w-full rounded-lg border border-neutral-300 bg-white px-3 text-base uppercase" />
+              <input name="coupon" maxLength={64} autoComplete="off" defaultValue={typeof sp.coupon === "string" && /^[A-Za-z0-9_-]{3,32}$/.test(sp.coupon) ? sp.coupon : undefined} className="mt-1 h-11 w-full rounded-lg border border-neutral-300 bg-white px-3 text-base uppercase" />
             </label>
             <p className="text-xs text-neutral-700">Any discount is applied at payment. The final amount is shown on the Stripe payment page.</p>
             {state ? <input type="hidden" name="state" value={state} /> : null}
