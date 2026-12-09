@@ -25,4 +25,14 @@ describe("nightly import order", () => {
     await importFromSupplier(db, spy, { keywords: ["category:X"], resume: true, pagesPerVisit: 1 });
     expect(pages).toEqual([3]);
   });
+
+  it("stops before the database storage cap", async () => {
+    const supplier = new MockSupplier();
+    await db.supplier.upsert({ where: { code: supplier.code }, update: {}, create: { code: supplier.code, name: "Mock", kind: "MOCK", connectionStatus: "CONNECTED", enabled: true } });
+    let searched = 0;
+    const spy = { ...supplier, code: supplier.code, searchProducts: async () => { searched++; return []; } } as unknown as MockSupplier;
+    const r = await importFromSupplier(db, spy, { keywords: ["a"], maxDatabaseBytes: 1 });
+    expect(searched).toBe(0);
+    expect(r.errors[0].message).toMatch(/storage cap/);
+  });
 });

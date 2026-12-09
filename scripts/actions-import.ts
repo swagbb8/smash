@@ -61,6 +61,7 @@ async function main() {
       pageSize: 50,
       deadline: Date.now() + Math.floor(share * 0.9),
       resume: true,
+      maxDatabaseBytes: Number(process.env.IMPORT_MAX_DB_MB ?? 850) * 1048576,
       ...(code === "cj" ? { pagesPerVisit: 1 } : {}),
     }).catch((e: Error) => ({ error: e.message }));
     if ("error" in r) console.log(JSON.stringify({ supplier: code, importError: r.error.slice(0, 300) }));

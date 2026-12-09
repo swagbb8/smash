@@ -38,7 +38,7 @@ export const DEFAULT_RESCAN_AFTER_MS = 7 * 24 * 3_600_000;
  * or an unreachable supplier never breaks the rest of the site.
  */
 export interface ImportOptions {
-    keywords?: string[]; pagesPerKeyword?: number; /** Pages to read per keyword in this run, counted from its resume cursor. */ pagesPerVisit?: number; pageSize?: number; policy?: PricingPolicy; deadline?: number;
+    keywords?: string[]; pagesPerKeyword?: number; /** Pages to read per keyword in this run, counted from its resume cursor. */ pagesPerVisit?: number; /** Stop importing new pages once the database is this big (Neon Free suspends the database at its storage cap). */ maxDatabaseBytes?: number; pageSize?: number; policy?: PricingPolicy; deadline?: number;
     // keyword-search walk (automation): resume from DiscoveryCursor rows
     resume?: boolean; rescanAfterMs?: number; maxPages?: number;
     // catalogue walk (adapters with listCatalogPage): cursor stored on the supplier row
@@ -162,6 +162,14 @@ async function importInner(db: PrismaClient, adapter: SupplierAdapter, opts: Imp
   let pagesThisRun = 0;
   report.complete = true;
   for (const keyword of keywords) {
+    if (opts.maxDatabaseBytes) {
+      const [{ size }] = await db.$queryRaw<{ size: bigint }[]>`SELECT pg_database_size(current_database()) AS size`;
+      if (Number(size) > opts.maxDatabaseBytes) {
+        report.errors.push({ message: `database storage cap reached (${Math.round(Number(size) / 1048576)} MB); importing paused so the store stays online` });
+        report.complete = false;
+        return report;
+      }
+    }
     // No product cap: pages are read until the supplier returns an empty page or the time budget ends.
     // With resume, a cursor row records the next page after every page, so a stopped or crashed run is
     // continued by the next one instead of re-reading from page 1. A page that was only half done is

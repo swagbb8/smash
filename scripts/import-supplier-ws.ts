@@ -25,10 +25,10 @@ async function main() {
     let done = 0;
     for (const kw of keywords) {
       if (Date.now() > deadline) break;
-      const one = await importFromSupplier(db, adapter!, { keywords: [kw], pageSize, deadline, resume, maxPages: perKeyword });
+      const one = await importFromSupplier(db, adapter!, { keywords: [kw], pageSize, deadline, resume, maxPages: perKeyword, maxDatabaseBytes: Number(process.env.IMPORT_MAX_DB_MB ?? 850) * 1048576 });
       r = { scanned: r.scanned + one.scanned, published: r.published + one.published, excluded: r.excluded + one.excluded, held: r.held + one.held,
         errors: [...r.errors, ...one.errors.filter((e) => !e.message.startsWith("time budget reached"))] };
-      if (one.errors.some((e) => /rate limit/i.test(e.message))) break;
+      if (one.errors.some((e) => /rate limit|storage cap/i.test(e.message))) break;
       done += 1;
       if (done % 10 === 0) console.log(JSON.stringify({ at: new Date().toISOString().slice(11, 19), keywordsDone: done, of: keywords.length, scanned: r.scanned, published: r.published, held: r.held, excluded: r.excluded }));
     }
