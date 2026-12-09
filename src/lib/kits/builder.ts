@@ -3,6 +3,10 @@ import { sellableProductSql } from "../storefront/visibility";
 import { KIT_TEMPLATES, MIN_FILLED, type KitSlot, type KitTemplate } from "./templates";
 
 const REBUILD_EVERY_MS = 6 * 3600_000;
+/** Kits are for small add-ons: no item over this price, and never furniture or fixtures, whatever the slot. */
+export const MAX_KIT_ITEM_CENTS = 8000;
+const NEVER_IN_KITS = ["cabinet", "table", "cart", "sofa", "couch", "wardrobe", "shelf", "shelves", "nightstand", "dresser",
+  "faucet", "flooring", "tv stand", "entertainment center", "bed frame", "island", "workbench", "storage box", "trolley"];
 
 const escapeRegex = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 /** A Postgres regex matching any phrase as whole words (\m and \M are word boundaries). */
@@ -20,7 +24,8 @@ async function pickForSlot(db: PrismaClient, slot: KitSlot, departments: string[
     WHERE ${sellableProductSql()}
       AND p."ingestibleKind" IS NULL
       AND p."imageUrls"[1] LIKE 'https://%'
-      AND EXISTS (SELECT 1 FROM "Variant" v WHERE v."productId" = p."id" AND v."available")
+      AND EXISTS (SELECT 1 FROM "Variant" v WHERE v."productId" = p."id" AND v."available" AND v."priceCents" <= ${MAX_KIT_ITEM_CENTS})
+      AND NOT (p."title" ~* ${phrasePattern(NEVER_IN_KITS)})
       AND p."categoryId" IN (
         WITH RECURSIVE tree(id) AS (
           SELECT c."id" FROM "Category" c WHERE c."slug" IN (${Prisma.join(departments)})

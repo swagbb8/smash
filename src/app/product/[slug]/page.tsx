@@ -16,6 +16,8 @@ import { SubscribeForm } from "@/components/SubscribeForm";
 import { ReviewForm } from "@/components/ReviewForm";
 import { ProductGallery } from "@/components/ProductGallery";
 import { ProductSafetyPanel } from "@/components/ProductSafetyPanel";
+import { formatDescription } from "@/lib/catalog/description";
+import { stripClaims } from "@/lib/compliance/claims";
 import { buildSafetyView } from "@/lib/compliance/product-page";
 
 interface Flash { subError?: string; subscribed?: string; reviewError?: string; reviewed?: string }
@@ -62,8 +64,12 @@ export default async function ProductPage({ params, searchParams }: { params: Pr
   const first = product.variants[0];
   const pricesDiffer = product.variants.some((v) => v.priceCents !== first?.priceCents);
   const images = product.imageUrls.slice(0, 4);
-  // Descriptions are shown through the claims filter; disease-claim sentences never reach the page.
-  const safeDescription = buildSafetyView(product).description;
+  // Descriptions are shown through the claims filter; disease-claim sentences never reach the page. The supplier's
+  // HTML is first turned into readable sentences and a short spec list (seller-only fields dropped).
+  const formatted = formatDescription(product.description, { title: product.title });
+  const aboutLines = formatted.paragraphs.map((p) => stripClaims(p).text.trim()).filter(Boolean);
+  const specRows = formatted.specs.map(([k, v]) => [k, stripClaims(v).text.trim()] as const).filter(([, v]) => v);
+  const safeDescription = aboutLines.length || specRows.length ? "shown" : buildSafetyView(product).description;
 
   return (
     <article className="space-y-10">
@@ -97,6 +103,9 @@ export default async function ProductPage({ params, searchParams }: { params: Pr
             ) : (
               <p className="text-sm text-neutral-700">No reviews yet</p>
             )}
+            {canReview ? (
+              <a href="#reviews-heading" className="inline-flex min-h-11 items-center rounded-full bg-volt px-4 text-sm font-bold text-ink">You bought this. Rate it</a>
+            ) : null}
           </header>
 
           {first ? (
@@ -156,10 +165,40 @@ export default async function ProductPage({ params, searchParams }: { params: Pr
         </div>
       </div>
 
-      {safeDescription ? (
+      {aboutLines.length || specRows.length ? (
+        <section aria-labelledby="description-heading" className="grid gap-8 md:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)]">
+          <div className="max-w-prose">
+            <h2 id="description-heading" className="type-wide text-[1.6rem]">About this item</h2>
+            {aboutLines.length > 1 ? (
+              <ul className="mt-4 space-y-2.5 leading-relaxed text-ink/85">
+                {aboutLines.map((l, i) => (
+                  <li key={i} className="flex gap-3"><span aria-hidden="true" className="mt-2.5 h-1.5 w-1.5 shrink-0 rounded-full bg-cobalt" />{l}</li>
+                ))}
+              </ul>
+            ) : aboutLines.length === 1 ? (
+              <p className="mt-4 leading-relaxed text-ink/85">{aboutLines[0]}</p>
+            ) : (
+              <p className="mt-4 leading-relaxed text-ink/70">See the details for sizes and materials.</p>
+            )}
+          </div>
+          {specRows.length ? (
+            <div>
+              <h3 className="text-base font-bold">Details</h3>
+              <dl className="mt-3 divide-y divide-line overflow-hidden rounded-2xl border border-line text-sm">
+                {specRows.map(([k, v]) => (
+                  <div key={k} className="grid grid-cols-[minmax(0,2fr)_minmax(0,3fr)] gap-3 px-4 py-2.5">
+                    <dt className="text-ink/65">{k}</dt>
+                    <dd className="font-medium text-ink">{v}</dd>
+                  </div>
+                ))}
+              </dl>
+            </div>
+          ) : null}
+        </section>
+      ) : safeDescription && safeDescription !== "shown" ? (
         <section aria-labelledby="description-heading" className="max-w-3xl">
-          <h2 id="description-heading" className="text-lg font-bold">Description</h2>
-          <p className="mt-2 whitespace-pre-line leading-relaxed text-neutral-800">{safeDescription}</p>
+          <h2 id="description-heading" className="type-wide text-[1.6rem]">About this item</h2>
+          <p className="mt-3 whitespace-pre-line leading-relaxed text-ink/85">{safeDescription}</p>
         </section>
       ) : null}
 

@@ -2,6 +2,7 @@ import type { Prisma, PrismaClient } from "@prisma/client";
 import type { SupplierAdapter, SupplierProductDetail } from "../supplier/types";
 import { estimateNetProfitCents, guardedRetailCents } from "../commerce/pricing";
 import { dedupeKey, evaluateEligibility } from "../commerce/catalog-rules";
+import { cleanProductTitle } from "../catalog/title";
 import { getPricingPolicy, type PricingPolicy } from "../commerce/policy";
 import { resolveSupplierCategory } from "../catalog/category-mapping";
 import { attributesFromSupplier, normaliseBrandKey } from "../compliance/attributes";
@@ -186,7 +187,9 @@ async function importInner(db: PrismaClient, adapter: SupplierAdapter, opts: Imp
       pagesThisRun++;
       let summaries;
       try {
-        summaries = await adapter.searchProducts({ keyword: keyword || undefined, page, pageSize: opts.pageSize ?? 50 });
+        // A keyword of the form "category:<supplier category id>" walks that supplier category instead of a text search.
+        const cat = keyword.startsWith("category:") ? keyword.slice("category:".length) : null;
+        summaries = await adapter.searchProducts(cat ? { categoryId: cat, page, pageSize: opts.pageSize ?? 50 } : { keyword: keyword || undefined, page, pageSize: opts.pageSize ?? 50 });
       } catch (e) {
         report.errors.push({ message: `search failed: ${(e as Error).message}` });
         report.complete = false;
@@ -321,7 +324,7 @@ async function upsertDetail(
       product = await tx.product.create({
         data: {
           slug: `${slugBase}-${shortHash(key)}`,
-          title: d.title,
+          title: cleanProductTitle(d.title),
           description: d.description,
           brand: d.brand,
           dedupeKey: key,

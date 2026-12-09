@@ -87,7 +87,7 @@ export const KIT_TEMPLATES: KitTemplate[] = [
     description: "A tidier, comfier desk: lift the laptop, light the screen, and give every cable a home.",
     slots: [
       { role: "Laptop stand", phrases: ["laptop stand", "laptop holder", "notebook stand"] },
-      { role: "Organizer", phrases: ["desk organizer", "pen holder", "desktop organizer", "storage box"] },
+      { role: "Organizer", phrases: ["desk organizer", "pen holder", "desktop organizer", "desk storage"] },
       { role: "Monitor light", phrases: ["monitor light", "screen light", "desk lamp"] },
       { role: "Cable organizer", phrases: ["cable organizer", "cable management", "cable clips"] },
       { role: "Phone stand", phrases: ["phone stand", "phone holder"] },
@@ -159,7 +159,7 @@ export const KIT_TEMPLATES: KitTemplate[] = [
       { role: "Cutting board", phrases: ["cutting board", "chopping board"] },
       { role: "Storage", phrases: ["food storage", "storage container", "lunch box", "jar"] },
       { role: "Gadget", phrases: ["vegetable chopper", "peeler", "kitchen gadget", "garlic press", "grater"] },
-      { role: "Cookware", phrases: ["frying pan", "non-stick pan", "cookware", "pot"] },
+      { role: "Cookware", phrases: ["frying pan", "non-stick pan", "cookware", "saucepan", "cooking pot"] },
       { role: "Spice rack", phrases: ["spice rack", "spice organizer"] },
     ],
   },

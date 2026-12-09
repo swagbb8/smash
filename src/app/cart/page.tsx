@@ -51,6 +51,19 @@ export default async function CartPage({ searchParams }: { searchParams: Promise
         </p>
       ) : null}
       <h1 className="type-wide text-[2rem] md:text-[2.6rem]">Your cart</h1>
+      {freeShippingThresholdCents > 0 ? (
+        <div className="rounded-2xl bg-paper p-4">
+          <p className="text-sm font-bold text-ink">
+            {subtotal >= freeShippingThresholdCents
+              ? "Nice, you unlocked free shipping."
+              : `Add ${money(freeShippingThresholdCents - subtotal)} more to get free shipping.`}
+          </p>
+          <div className="mt-2 h-2.5 overflow-hidden rounded-full bg-white" role="progressbar" aria-label="Progress to free shipping"
+            aria-valuemin={0} aria-valuemax={freeShippingThresholdCents} aria-valuenow={Math.min(subtotal, freeShippingThresholdCents)}>
+            <div className="h-full rounded-full bg-cobalt transition-[width] duration-500" style={{ width: `${Math.min(100, Math.round((subtotal / freeShippingThresholdCents) * 100))}%` }} />
+          </div>
+        </div>
+      ) : null}
 
       <div className="grid gap-8 lg:grid-cols-[minmax(0,1fr)_360px]">
         <section aria-labelledby="cart-items-heading" className="min-w-0">

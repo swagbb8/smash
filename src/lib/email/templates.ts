@@ -139,16 +139,30 @@ const orderShipped = def<ShipData>({
   }),
 });
 
-const orderDelivered = def<{ number: string }>({
+const orderDelivered = def<{ number: string; items: { title: string; slug: string }[] }>({
   label: "Delivered", category: "TRANSACTIONAL", reason: "You are receiving this because an order of yours was delivered.",
-  load: async (db, p) => ({ number: (await db.order.findUniqueOrThrow({ where: { id: str(p.orderId, "orderId") }, select: { number: true } })).number }),
-  sample: () => ({ number: "SM-20261207-A1B2C3" }),
+  load: async (db, p) => {
+    const o = await db.order.findUniqueOrThrow({
+      where: { id: str(p.orderId, "orderId") },
+      select: { number: true, items: { select: { product: { select: { title: true, slug: true } } }, take: 5 } },
+    });
+    const seen = new Set<string>();
+    const items = o.items.flatMap((i) => (i.product && !seen.has(i.product.slug) && seen.add(i.product.slug) ? [{ title: i.product.title, slug: i.product.slug }] : []));
+    return { number: o.number, items };
+  },
+  sample: () => ({ number: "SM-20261207-A1B2C3", items: [{ title: "Pet Toy Cotton Rope Ball", slug: "pet-toy-cotton-rope-ball" }] }),
   content: (d) => ({
-    subject: `Order ${d.number} was delivered`, preheader: "Your order has arrived.",
+    subject: `Order ${d.number} was delivered`, preheader: "Your order has arrived. Tell other shoppers what you think.",
     heading: "Your order was delivered",
     blocks: [
       { t: "p", text: `Order ${d.number} shows as delivered. If something is missing or not right, reply to this email or write to ${brand.supportEmail} with your order number and we will help.` },
       { t: "button", label: "View order", url: trackUrl() },
+      ...(d.items.length
+        ? [
+            { t: "p" as const, text: "How did it turn out? A quick star rating helps other shoppers. Sign in with the email you ordered with, open the item, and leave a review:" },
+            ...d.items.map((i) => ({ t: "button" as const, label: `Rate ${i.title.slice(0, 40)}`, url: `${siteUrl()}/product/${i.slug}#reviews-heading` })),
+          ]
+        : []),
     ],
   }),
 });
