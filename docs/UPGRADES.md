@@ -11,6 +11,8 @@ new paid services, SMASH Drink Lab stays deferred, foods/drinks/supplements stay
 - [x] 2026-12-09 Kits: auto-built sets of products that go together, /kits pages, add a whole kit in one tap, owner hide/show
 
 ## Next
+- [ ] Fill kits properly: CJ's keyword search is loose (it matches any word), so import by CJ category instead (map each kit slot to CJ third-level categories such as Cat Beds, Shaker Bottles, LED Strips) and rebuild kits
+- [ ] Clean supplier titles: strip marketplace noise like "Not Shipped On Weekends", "Amazon Shipping", "WalMart" from imported product names
 - [ ] Product page upgrade: swipeable photo gallery, sticky add-to-cart bar on phones, delivery estimate, "Goes with" items from the same kit
 - [ ] Instant search suggestions while typing (top matches with photos)
 - [ ] Price shelves on the home page: Under $10, Under $25, Gifts
