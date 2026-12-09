@@ -13,7 +13,7 @@ import { ProductImage } from "@/components/ProductImage";
 // Standard shipping used only if the quote itself cannot be built (for example an item just went out of stock).
 const STANDARD_SHIPPING_CENTS = 599;
 
-export default async function CartPage({ searchParams }: { searchParams: Promise<{ state?: string }> }) {
+export default async function CartPage({ searchParams }: { searchParams: Promise<{ state?: string; kit?: string; added?: string }> }) {
   const sp = await searchParams;
   const state = sp.state && isUsState(sp.state) ? sp.state.toUpperCase() : "";
   const lines = await getCartLines(await visitorId());
@@ -41,8 +41,15 @@ export default async function CartPage({ searchParams }: { searchParams: Promise
   const taxCents = quote?.taxCents ?? 0;
   const taxMode = quote?.taxMode ?? "OFF";
 
+  const kitAdded = typeof sp.kit === "string" && /^[a-z0-9-]{1,80}$/.test(sp.kit) ? Math.max(0, Number(sp.added) || 0) : null;
+
   return (
     <div className="space-y-6">
+      {kitAdded !== null ? (
+        <p role="status" className="rounded-2xl bg-paper px-4 py-3 text-sm font-semibold text-ink">
+          {kitAdded > 0 ? `Added ${kitAdded} kit item${kitAdded === 1 ? "" : "s"} to your cart. Change sizes or quantities below.` : "Those kit items just sold out, so nothing was added."}
+        </p>
+      ) : null}
       <h1 className="type-wide text-[2rem] md:text-[2.6rem]">Your cart</h1>
 
       <div className="grid gap-8 lg:grid-cols-[minmax(0,1fr)_360px]">

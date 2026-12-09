@@ -7,6 +7,7 @@ import { repriceCatalog } from "./reprice";
 import { submitOrderToSuppliers, retryDueSupplierOrders, syncTracking } from "./fulfillment";
 import { retryStripeEvents } from "../payments/stripe-events";
 import { runRecallCheck } from "../compliance/recalls/job";
+import { rebuildKits } from "../kits/builder";
 import { refreshTrendScores } from "../storefront/trending";
 import { runReturnsSweep } from "../returns/sweep";
 import { runEmailDelivery } from "../email/delivery";
@@ -70,7 +71,9 @@ export async function runJob(job: JobName, opts: { discoverBudgetMs?: number; sy
       : runForSupplier(db, "discover", a.code, () => importFromSupplier(db, a, { keywords: a.listCatalogPage ? undefined : DISCOVERY_KEYWORDS, deadline, resume: true }))));
     // Trending follows paid orders, so it refreshes with discovery. It has no scheduler of its own.
     const trending = await isolate("trending", refreshTrendScores(db));
-    result = { imports, trending };
+    // Kits are refilled from the new catalogue at most every six hours (rebuildKits checks the time itself).
+    const kits = await isolate("kits", rebuildKits(db));
+    result = { imports, trending, kits };
   } else if (job === "recalls") {
     // openFDA food/drug/device enforcement and CPSC. Quarantines matches and notifies the owner; needs no supplier.
     // Wrapped in a list so failureOf() sees a total failure (every feed down) and the runtime retries with backoff.

@@ -15,7 +15,23 @@ async function main() {
   const db = new PrismaClient({ adapter: new PrismaNeon({ connectionString: process.env.DATABASE_URL_UNPOOLED! }) });
   const adapter = await buildAdapterFor(db, "cj");
   const deadline = Date.now() + Number(process.env.BUDGET_MIN ?? 9) * 60_000;
-  const r = await importFromSupplier(db, adapter!, { keywords: KEYWORDS, pageSize: 50, deadline, resume: true });
+  const keywords = process.env.KEYWORDS ? process.env.KEYWORDS.split("|").map((k) => k.trim()).filter(Boolean) : KEYWORDS;
+  const pageSize = Number(process.env.PAGE_SIZE ?? 50);
+  const resume = process.env.RESUME !== "0";
+  // PER_KEYWORD_PAGES: take only the first N pages of each keyword (a wide, shallow sweep), keyword by keyword.
+  const perKeyword = process.env.PER_KEYWORD_PAGES ? Number(process.env.PER_KEYWORD_PAGES) : 0;
+  let r = { scanned: 0, published: 0, excluded: 0, held: 0, errors: [] as { message: string }[] };
+  if (perKeyword > 0) {
+    for (const kw of keywords) {
+      if (Date.now() > deadline) break;
+      const one = await importFromSupplier(db, adapter!, { keywords: [kw], pageSize, deadline, resume, maxPages: perKeyword });
+      r = { scanned: r.scanned + one.scanned, published: r.published + one.published, excluded: r.excluded + one.excluded, held: r.held + one.held,
+        errors: [...r.errors, ...one.errors.filter((e) => !e.message.startsWith("time budget reached"))] };
+      if (one.errors.some((e) => /rate limit/i.test(e.message))) break;
+    }
+  } else {
+    r = await importFromSupplier(db, adapter!, { keywords, pageSize, deadline, resume, maxPages: process.env.MAX_PAGES ? Number(process.env.MAX_PAGES) : undefined });
+  }
   const pub = await db.product.count({ where: { published: true, listings: { some: { supplier: { code: "cj" } } } } });
   console.log(JSON.stringify({ scanned: r.scanned, published: r.published, excluded: r.excluded, held: r.held, errors: r.errors.length, firstError: r.errors[0]?.message?.slice(0, 160), cjPublishedTotal: pub }));
   await db.$disconnect();

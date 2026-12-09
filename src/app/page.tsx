@@ -11,6 +11,8 @@ import { money } from "@/lib/format";
 import { db } from "@/lib/db";
 import { ProductCard, type CardProduct } from "@/components/ProductCard";
 import { ProductImage } from "@/components/ProductImage";
+import { KitCard } from "@/components/KitCard";
+import { storefrontKits, type KitView } from "@/lib/kits/queries";
 
 /** "$50" rather than "$50.00" for round amounts in running text. */
 const roundMoney = (cents: number) => (cents % 100 === 0 ? `$${(cents / 100).toLocaleString("en-US")}` : money(cents));
@@ -94,7 +96,7 @@ function DepartmentTile({ name, slug, cover }: { name: string; slug: string; cov
 
 export default async function HomePage() {
   const recentSlugs = await readRecentSlugs();
-  const [trending, deals, recent, covers, pricing, support, showcase] = await Promise.all([
+  const [trending, deals, recent, covers, pricing, support, showcase, kits] = await Promise.all([
     queryProducts({ sort: "trending", pageSize: 12 }),
     queryProducts({ sort: "discount", pageSize: 48 }),
     cardsForSlugs(db, recentSlugs.slice(0, 6)),
@@ -102,6 +104,7 @@ export default async function HomePage() {
     getPricingPolicy(db).catch(() => null),
     getSupportPolicy(db).catch(() => null),
     showcaseSlugs(17).then((slugs) => cardsForSlugs(db, slugs)).catch(() => [] as CardProduct[]),
+    storefrontKits(db, { take: 8 }).catch(() => [] as KitView[]),
   ]);
   // Real-supplier products with photos lead the page; the plain trending list fills in when there are too few.
   const featured = showcase.length >= 6 ? showcase : trending.items;
@@ -150,6 +153,18 @@ export default async function HomePage() {
           <ul className="grid grid-cols-3 gap-x-3 gap-y-6 sm:grid-cols-4 lg:grid-cols-7">
             {departments.map((d) => (
               <li key={d.slug}><DepartmentTile name={d.name} slug={d.slug} cover={d.cover} /></li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
+
+      {kits.length > 0 ? (
+        <section aria-labelledby="kits-heading">
+          <SectionHead id="kits-heading" title="Kits" href="/kits" linkText="All kits" />
+          <p className="-mt-2 mb-5 max-w-xl text-sm text-ink/70">Sets of things that go together. Add a whole kit in one tap.</p>
+          <ul className="scroll-quiet -mx-4 flex snap-x scroll-px-4 gap-4 overflow-x-auto px-4 pb-2 md:mx-0 md:grid md:grid-cols-4 md:overflow-visible md:px-0">
+            {kits.map((k) => (
+              <li key={k.slug} className="w-56 shrink-0 snap-start md:w-auto"><KitCard kit={k} /></li>
             ))}
           </ul>
         </section>

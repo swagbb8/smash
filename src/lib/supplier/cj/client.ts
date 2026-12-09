@@ -49,9 +49,11 @@ export class CJClient {
   private readonly sleep: (ms: number) => Promise<void>;
   private readonly baseUrl: string;
   private tokenPromise: Promise<TokenState> | null = null;
+  /** Serialises throttle(): concurrent calls queue up instead of all reading the same lastCallAt and firing together. */
+  private gate: Promise<void> = Promise.resolve();
 
   constructor(private readonly opts: CJClientOptions) {
-    const rps = Math.max(1, opts.requestsPerSecond ?? 1);
+    const rps = Math.max(0.2, opts.requestsPerSecond ?? 1);
     this.minIntervalMs = Math.ceil(1000 / rps);
     this.fetchImpl = opts.fetchImpl ?? ((i, init) => fetch(i, init));
     this.now = opts.now ?? (() => Date.now());
@@ -59,19 +61,40 @@ export class CJClient {
     this.baseUrl = opts.baseUrl ?? CJ_BASE_URL;
   }
 
-  private async throttle(): Promise<void> {
-    const wait = this.lastCallAt + this.minIntervalMs - this.now();
-    if (wait > 0) await this.sleep(wait);
-    this.lastCallAt = this.now();
+  private throttle(): Promise<void> {
+    const turn = this.gate.then(async () => {
+      const wait = this.lastCallAt + this.minIntervalMs - this.now();
+      if (wait > 0) await this.sleep(wait);
+      this.lastCallAt = this.now();
+    });
+    this.gate = turn.catch(() => {});
+    return turn;
   }
 
+  /**
+   * CJ answers 429 when calls come too fast. Back off and try again (2 s, 4 s, 8 s) before giving up, so a busy
+   * moment does not end a whole import run.
+   */
   private async rawRequest<T>(path: string, init: RequestInit & { auth?: boolean }): Promise<CJEnvelope<T>> {
-    await this.throttle();
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await this.rawRequestOnce<T>(path, init);
+      } catch (e) {
+        const limited = e instanceof SupplierError && e.message === "CJ rate limit reached";
+        if (!limited || attempt >= 3) throw e;
+        await this.sleep(2000 * 2 ** attempt);
+      }
+    }
+  }
+
+  private async rawRequestOnce<T>(path: string, init: RequestInit & { auth?: boolean }): Promise<CJEnvelope<T>> {
     const headers: Record<string, string> = { "Content-Type": "application/json" };
     if (init.auth !== false) {
       const t = await this.ensureToken();
       headers["CJ-Access-Token"] = t.accessToken;
     }
+    // Pace right before the request goes out (after any token fetch), so the spacing is between real calls.
+    await this.throttle();
     // A hung CJ endpoint must not stall a job forever: each call has a 30 s deadline (headers and body).
     const ac = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;

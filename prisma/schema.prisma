@@ -122,6 +122,7 @@ model Product {
   orderItems  OrderItem[]
   wishlist    WishlistItem[]
   reviews     Review[]
+  kitItems    KitItem[]
   trendScore  Float    @default(0)
   discountPercent Int   @default(0)
   // --- Compliance (see src/lib/compliance). A product is sellable only when complianceStatus = CLEARED. ---
@@ -1163,4 +1164,37 @@ model BackupRun {
   detail     Json?
 
   @@index([kind, finishedAt])
+}
+
+// A kit is a set of products that go well together (a gym bag starter, a room glow-up). Each item stays a normal
+// product at its normal price: adding a kit adds one cart line per item. Kits built from templates in
+// src/lib/kits/templates.ts carry a templateKey and are rebuilt from the current catalogue; the owner can hide any kit.
+model Kit {
+  id            String    @id @default(cuid())
+  slug          String    @unique
+  title         String
+  description   String    @default("")
+  templateKey   String?   @unique
+  published     Boolean   @default(false)
+  hiddenByOwner Boolean   @default(false)
+  sortOrder     Int       @default(0)
+  builtAt       DateTime?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+  items         KitItem[]
+
+  @@index([published, sortOrder])
+}
+
+model KitItem {
+  id        String  @id @default(cuid())
+  kitId     String
+  kit       Kit     @relation(fields: [kitId], references: [id], onDelete: Cascade)
+  productId String
+  product   Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+  role      String  @default("") // the template slot it fills, e.g. "Shaker bottle"
+  position  Int     @default(0)
+
+  @@unique([kitId, productId])
+  @@index([productId])
 }

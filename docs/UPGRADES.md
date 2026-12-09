@@ -1,0 +1,28 @@
+# Daily upgrades (before launch)
+
+One item per daily run, top to bottom. Each run also tops up the catalogue (a targeted CJ import for thin departments
+and unfilled kit slots, within CJ's daily allowance), then tests, deploys the private preview and tells Ash what changed.
+
+Ground rules for every run: preview only (never remove the password or go public), no live payments, no spending, no
+new paid services, SMASH Drink Lab stays deferred, foods/drinks/supplements stay held until labels are reviewed.
+
+## Done
+- [x] 2026-12-07 Storefront redesign (cobalt/volt theme, wide display type, hero photo pile, department photo tiles)
+- [x] 2026-12-09 Kits: auto-built sets of products that go together, /kits pages, add a whole kit in one tap, owner hide/show
+
+## Next
+- [ ] Product page upgrade: swipeable photo gallery, sticky add-to-cart bar on phones, delivery estimate, "Goes with" items from the same kit
+- [ ] Instant search suggestions while typing (top matches with photos)
+- [ ] Price shelves on the home page: Under $10, Under $25, Gifts
+- [ ] Kit savings: a small bundle discount at checkout when a whole kit is in the cart, only where every item keeps the minimum profit
+- [ ] Category pages: department photo banner and sub-category chips
+- [ ] "Complete the kit" suggestions in the cart
+- [ ] Seasonal and gift kits (holiday gifts, gifts under $25, Valentine's)
+- [ ] Faster images on phones (sizes, lazy loading, image optimisation) and a mobile performance pass
+- [ ] SEO: sitemap, product structured data, share previews per product
+- [ ] Accessibility and mobile polish pass
+- [ ] Owner dashboard: "what changed today" summary
+
+## Supplier growth (ongoing, every run)
+- Targeted CJ imports for departments and kit slots with few products.
+- Build adapters as soon as Ash's accounts give access: AliExpress (built, waiting on the developer app), Eprolo, Banggood, HyperSKU, Kole Imports, Essential Pet Products. Sign-ups need Ash at his laptop.

@@ -9,6 +9,7 @@ import { currentCustomer } from "@/lib/accounts/session";
 import { sellableProductWhere } from "@/lib/storefront/visibility";
 import { isProductSlug } from "@/lib/storefront/recent";
 import { submitReview } from "@/lib/reviews/service";
+import { chosenVariants, storefrontKits } from "@/lib/kits/queries";
 
 export async function addToCartAction(formData: FormData) {
   const variantId = String(formData.get("variantId") ?? "");
@@ -54,4 +55,28 @@ export async function submitReviewAction(formData: FormData) {
   revalidatePath(productPath);
   if (!r.ok) redirect(`${productPath}?reviewError=${encodeURIComponent(r.error)}`);
   redirect(`${productPath}?reviewed=1`);
+}
+
+/** Adds one cart line per kit item: the variant the shopper picked, or the cheapest available one. */
+export async function addKitToCartAction(formData: FormData) {
+  const slug = String(formData.get("kit") ?? "");
+  if (!/^[a-z0-9-]{1,80}$/.test(slug)) redirect("/kits");
+  const [kit] = await storefrontKits(db, { slug });
+  if (!kit) redirect("/kits");
+  const id = await visitorId();
+  let added = 0;
+  for (const variantId of chosenVariants(kit, (productId) => {
+    const v = formData.get(`variant_${productId}`);
+    return typeof v === "string" ? v : null;
+  })) {
+    try {
+      await addToCart(id, variantId, 1);
+      added++;
+    } catch {
+      // An item that sold out since the page loaded is skipped; the rest still go in.
+    }
+  }
+  revalidatePath("/cart");
+  revalidatePath("/", "layout");
+  redirect(`/cart?kit=${encodeURIComponent(kit.slug)}&added=${added}`);
 }

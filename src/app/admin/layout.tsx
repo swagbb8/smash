@@ -10,7 +10,7 @@ const NAV = [
   ["/admin", "Overview"], ["/admin/automation", "Automation"], ["/admin/orders", "Orders"], ["/admin/products", "Products"],
   ["/admin/connections", "Supplier connections"], ["/admin/suppliers", "Supplier tools"], ["/admin/comparison", "Supplier comparison"],
   ["/admin/refunds", "Refunds"], ["/admin/returns", "Returns & cancellations"], ["/admin/claims", "Supplier claims"], ["/admin/support", "Support inbox"],
-  ["/admin/finance", "Finance"], ["/admin/coupons", "Coupons"], ["/admin/reviews", "Reviews"], ["/admin/shipping-tax", "Shipping & tax"], ["/admin/compliance", "Compliance"],
+  ["/admin/finance", "Finance"], ["/admin/coupons", "Coupons"], ["/admin/kits", "Kits"], ["/admin/reviews", "Reviews"], ["/admin/shipping-tax", "Shipping & tax"], ["/admin/compliance", "Compliance"],
   ["/admin/alerts", "Alerts"], ["/admin/email", "Email"], ["/admin/setup", "Setup wizard"], ["/admin/settings", "Settings"],
 ] as const;
 
