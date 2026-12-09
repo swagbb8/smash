@@ -1,0 +1,28 @@
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { PrismaClient } from "@prisma/client";
+import { oldestFirst } from "../automation/keyword-order";
+import { importFromSupplier } from "../automation/import";
+import { MockSupplier } from "../supplier/mock/adapter";
+
+const db = new PrismaClient();
+beforeAll(async () => { await db.$connect(); });
+afterAll(async () => { await db.$disconnect(); });
+beforeEach(async () => { await db.$executeRawUnsafe(`TRUNCATE "DiscoveryCursor" RESTART IDENTITY CASCADE`); });
+
+describe("nightly import order", () => {
+  it("puts never-visited keywords first, then the longest-ago visited", async () => {
+    await db.discoveryCursor.create({ data: { supplier: "cj", keyword: "b", updatedAt: new Date("2026-12-01") } });
+    await db.discoveryCursor.create({ data: { supplier: "cj", keyword: "a", updatedAt: new Date("2026-12-05") } });
+    expect(await oldestFirst(db, "cj", ["a", "b", "c", "d"])).toEqual(["c", "d", "b", "a"]);
+  });
+
+  it("reads one page further per visit when resuming", async () => {
+    const supplier = new MockSupplier();
+    await db.supplier.upsert({ where: { code: supplier.code }, update: {}, create: { code: supplier.code, name: "Mock", kind: "MOCK", connectionStatus: "CONNECTED", enabled: true } });
+    const pages: number[] = [];
+    const spy = { ...supplier, code: supplier.code, searchProducts: async (q: { page: number }) => { pages.push(q.page); return q.page < 6 ? [{ externalId: `x${q.page}`, title: "x", imageUrls: [] }] : []; }, getProduct: async () => null } as unknown as MockSupplier;
+    await db.discoveryCursor.create({ data: { supplier: supplier.code, keyword: "category:X", nextPage: 3 } });
+    await importFromSupplier(db, spy, { keywords: ["category:X"], resume: true, pagesPerVisit: 1 });
+    expect(pages).toEqual([3]);
+  });
+});

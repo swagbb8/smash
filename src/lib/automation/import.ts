@@ -38,7 +38,7 @@ export const DEFAULT_RESCAN_AFTER_MS = 7 * 24 * 3_600_000;
  * or an unreachable supplier never breaks the rest of the site.
  */
 export interface ImportOptions {
-    keywords?: string[]; pagesPerKeyword?: number; pageSize?: number; policy?: PricingPolicy; deadline?: number;
+    keywords?: string[]; pagesPerKeyword?: number; /** Pages to read per keyword in this run, counted from its resume cursor. */ pagesPerVisit?: number; pageSize?: number; policy?: PricingPolicy; deadline?: number;
     // keyword-search walk (automation): resume from DiscoveryCursor rows
     resume?: boolean; rescanAfterMs?: number; maxPages?: number;
     // catalogue walk (adapters with listCatalogPage): cursor stored on the supplier row
@@ -178,7 +178,8 @@ async function importInner(db: PrismaClient, adapter: SupplierAdapter, opts: Imp
       startPage = c.nextPage;
       (report.resumedFrom ??= {})[keyword] = startPage;
     }
-    for (let page = startPage; page <= (opts.pagesPerKeyword ?? Number.MAX_SAFE_INTEGER); page++) {
+    const lastPage = opts.pagesPerVisit ? startPage + opts.pagesPerVisit - 1 : (opts.pagesPerKeyword ?? Number.MAX_SAFE_INTEGER);
+    for (let page = startPage; page <= lastPage; page++) {
       if ((opts.deadline && Date.now() > opts.deadline) || (opts.maxPages && pagesThisRun >= opts.maxPages)) {
         report.errors.push({ message: "time budget reached; the next run continues the import" });
         report.complete = false;

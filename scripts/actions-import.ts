@@ -13,6 +13,8 @@ import { buildAdapterFor } from "../src/lib/supplier/connections";
 import { importFromSupplier } from "../src/lib/automation/import";
 import { syncSupplierInventory } from "../src/lib/automation/sync";
 import { DISCOVERY_KEYWORDS } from "../src/lib/automation/discovery-keywords";
+import { CJ_CATEGORY_KEYWORDS } from "../src/lib/automation/cj-categories";
+import { oldestFirst } from "../src/lib/automation/keyword-order";
 import { applyStoredIntegrations } from "../src/lib/ops/stored-config";
 import type { SupplierAdapter } from "../src/lib/supplier/types";
 
@@ -50,11 +52,16 @@ async function main() {
     // Share the remaining time between the suppliers still to run; a tenth of each share refreshes stock and prices.
     const share = Math.max(0, deadline - Date.now()) / (rows.length - i);
     const supplierEnd = Date.now() + share;
+    // CJ: every category, one more page each night, least recently visited first, so the whole catalogue gets covered.
+    const keywords = adapter.listCatalogPage ? undefined
+      : code === "cj" ? await oldestFirst(db, code, [...CJ_CATEGORY_KEYWORDS, ...DISCOVERY_KEYWORDS])
+      : DISCOVERY_KEYWORDS;
     const r = await importFromSupplier(db, adapter, {
-      keywords: adapter.listCatalogPage ? undefined : DISCOVERY_KEYWORDS,
+      keywords,
       pageSize: 50,
       deadline: Date.now() + Math.floor(share * 0.9),
       resume: true,
+      ...(code === "cj" ? { pagesPerVisit: 1 } : {}),
     }).catch((e: Error) => ({ error: e.message }));
     if ("error" in r) console.log(JSON.stringify({ supplier: code, importError: r.error.slice(0, 300) }));
     else console.log(JSON.stringify({ supplier: code, scanned: r.scanned, published: r.published, excluded: r.excluded, held: r.held, merged: r.merged, errors: r.errors.length, firstError: r.errors[0]?.message?.slice(0, 200) }));
