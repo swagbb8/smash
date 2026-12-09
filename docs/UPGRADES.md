@@ -6,6 +6,12 @@ and unfilled kit slots, within CJ's daily allowance), then tests, deploys the pr
 Ground rules for every run: preview only (never remove the password or go public), no live payments, no spending, no
 new paid services, SMASH Drink Lab stays deferred, foods/drinks/supplements stay held until labels are reviewed.
 
+## Hosting credits (read before deploying)
+- Netlify Free = 300 credits a month; every production deploy costs 15 (so 20 a month). Draft deploys (`netlify deploy --build`, no `--prod`) cost 0.
+- 2026-12-09: the month's 20 production deploys are used up. Netlify refuses new production deploys until the cycle resets on 2026-12-27, unless Ash upgrades (his decision, it costs money). Do not try to publish a draft to get around it.
+- Until then: build and check with draft deploys and share the draft link. After the reset: batch the day's work into one production deploy at most.
+- If the team goes over on traffic too, Netlify pauses the whole site on the Free plan. A live store needs a paid plan or another host; raise this with Ash before launch.
+
 ## Done
 - 2026-12-09: Product page: swipe gallery (8 photos), option chips, sticky phone buy bar, Added-to-cart toast, delivery estimate from the supplier's quoted time (+3 handling days), real free-shipping threshold and return window, Goes with this from kits, restyled reviews. Netlify badge turned off (it covered the buy bar).
 - 2026-12-09: Save hearts on every product card (synced, count in the header), restyled Saved page; split dimensions in titles rejoined.
