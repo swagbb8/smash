@@ -13,6 +13,7 @@ new paid services, SMASH Drink Lab stays deferred, foods/drinks/supplements stay
 - On the Free plan Netlify pauses every site on the team once credits run out, so keep preview traffic light.
 
 ## Done
+- 2026-12-09: Smash or Pass swipe deck (/smash: drag right save, left pass, up cart, undo, learns from smashes), phone app shell (one-row header, bottom tab bar with the deck in the middle), new shop filters (one-tap chips, bottom sheet with sort/price/department and a live result count), photo morph from card to product page, press feel on cards.
 - 2026-12-09: Product page: swipe gallery (8 photos), option chips, sticky phone buy bar, Added-to-cart toast, delivery estimate from the supplier's quoted time (+3 handling days), real free-shipping threshold and return window, Goes with this from kits, restyled reviews. Netlify badge turned off (it covered the buy bar).
 - 2026-12-09: Save hearts on every product card (synced, count in the header), restyled Saved page; split dimensions in titles rejoined.
 - 2026-12-09: Daily spin — one free spin a day, real single-use codes (5/10/15%, $20 min, 48h), profit guard caps the discount at the minimum-profit floor; /spin page, home banner, header chip, cart prefill.
@@ -23,6 +24,10 @@ new paid services, SMASH Drink Lab stays deferred, foods/drinks/supplements stay
 - [x] 2026-12-09 Free-shipping progress bar in the cart; supplier title cleanup (95 titles fixed); CJ category imports
 
 ## Next
+- [ ] Deck modes: Under $25 deck, one deck per department, Kits deck; pick from chips above the deck
+- [ ] Share my smashes: a link friends can open to see (and smash) your picks
+- [ ] Instant search suggestions in the header search (top matches with photos as you type)
+- [ ] Home page rebuild around the deck: live deck preview in the hero instead of the photo pile
 - [ ] More CJ category sweeps (pages 2-5 of each kit category in /tmp/cjcat-kw.txt style lists) so every kit fills; rebuild kits
 - [ ] Needs Ash's OK first (they change prices): kit bundle savings, buy-2-save offers. Real discounts only, each one kept above the minimum profit. (Daily spin approved and done.)
 - [ ] Instant search suggestions while typing (top matches with photos)
