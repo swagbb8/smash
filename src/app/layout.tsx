@@ -114,11 +114,11 @@ export default async function RootLayout({ children }: { children: React.ReactNo
 
             <nav aria-label="Account and cart" className="flex shrink-0 items-center gap-x-0.5">
               <Link href="/track" className="hidden min-h-11 items-center rounded-full px-3 text-sm font-semibold text-ink hover:bg-paper lg:inline-flex">Track order</Link>
-              <Link href="/wishlist" aria-label="Saved items" className={`${navLink} relative hidden w-11 justify-center px-0 md:inline-flex lg:w-auto lg:px-3`}>
+              <Link href="/wishlist" aria-label="Saved items" className={`${navLink} relative w-11 justify-center px-0 max-md:hidden lg:w-auto lg:px-3`}>
                 <span className="lg:hidden"><Icon d={HEART}/></span><span className="hidden lg:inline">Saved</span>
                 <SavedCount />
               </Link>
-              <Link href="/account" aria-label="Account" className={`${navLink} hidden w-11 justify-center px-0 md:inline-flex lg:w-auto lg:px-3`}>
+              <Link href="/account" aria-label="Account" className={`${navLink} w-11 justify-center px-0 max-md:hidden lg:w-auto lg:px-3`}>
                 <span className="lg:hidden"><Icon d={PERSON}/></span><span className="hidden lg:inline">Account</span>
               </Link>
               <Link href="/cart" aria-label={`Cart, ${cartCount} item${cartCount === 1 ? "" : "s"}`} className="relative ml-0.5 inline-flex h-11 min-w-11 items-center justify-center gap-2 rounded-full bg-cobalt text-sm font-bold text-white hover:brightness-110 md:ml-1 md:pl-4 md:pr-1.5">

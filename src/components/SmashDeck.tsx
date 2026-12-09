@@ -247,7 +247,7 @@ export function SmashDeck({ initial, nextPage: firstNext }: { initial: DeckCard[
     <section aria-label="Smash or pass" className="deck-stage on-dark relative -mx-4 -mt-5 flex h-[calc(100dvh-3.75rem-4.25rem-env(safe-area-inset-bottom))] flex-col overflow-hidden bg-ink px-4 pb-4 pt-3 text-white md:mx-auto md:mt-0 md:h-[48rem] md:max-w-xl md:rounded-[36px] md:px-6 md:pb-6"
       ref={stage} style={{ ["--p" as string]: 0 }}>
       <div className="flex items-center justify-between gap-3">
-        <h1 className="type-wide text-[1.35rem] leading-none md:text-[1.7rem]">Smash <span className="font-normal text-white/60">or</span> pass</h1>
+        <h1 className="type-wide whitespace-nowrap text-[1.25rem] leading-none md:text-[1.7rem]">Smash <span className="font-normal text-white/60">or</span> pass</h1>
         <div className="flex items-center gap-2">
           <button type="button" onClick={undo} disabled={history.length === 0} aria-label="Undo last swipe"
             className="flex h-11 w-11 items-center justify-center rounded-full bg-white/10 text-white transition active:scale-90 disabled:opacity-30">
