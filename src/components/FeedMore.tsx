@@ -51,7 +51,7 @@ export function FeedMore({ feed, startDone, moreHref, moreLabel }: { feed: strin
       {items.length > 0 ? (
         <ul className="mt-7 grid grid-cols-2 gap-x-3 gap-y-7 sm:grid-cols-3 md:gap-x-5 lg:grid-cols-4 xl:grid-cols-6">
           {items.map((p) => (
-            <li key={p.slug}><ProductCard p={p} /></li>
+            <li key={p.slug}><ProductCard p={p} morph /></li>
           ))}
         </ul>
       ) : null}

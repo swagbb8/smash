@@ -20,7 +20,7 @@ export function BuyForm({ children }: { children: React.ReactNode }) {
   return (
     <form id="buy" action={action} className="space-y-5">
       {children}
-      <div aria-live="polite" className="pointer-events-none fixed inset-x-0 bottom-[5.5rem] z-50 flex justify-center px-4 md:bottom-6">
+      <div aria-live="polite" className="pointer-events-none fixed inset-x-0 bottom-[calc(10rem+env(safe-area-inset-bottom))] z-50 flex justify-center px-4 md:bottom-6">
         {open && state ? (
           <div role="status" className="pointer-events-auto flex w-full max-w-md items-center gap-3 rounded-2xl bg-ink px-4 py-3 text-white shadow-[0_18px_40px_-16px_rgba(21,19,61,0.7)]">
             {state.status === "added" ? (

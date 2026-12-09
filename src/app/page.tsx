@@ -151,14 +151,13 @@ export default async function HomePage({ searchParams }: { searchParams: Promise
             <h1 className="type-wide max-w-[12ch] text-[clamp(2.4rem,8vw,5rem)]">{brand.tagline}</h1>
             <p className="mt-5 max-w-md text-base leading-relaxed text-white/85 sm:text-lg">{catalogLine}</p>
             <div className="mt-7 flex flex-wrap gap-3">
-              <Link href="#feed" className="inline-flex min-h-12 items-center rounded-full bg-volt px-7 font-extrabold text-ink hover:brightness-105">
-                Start shopping
+              <Link href="/smash" className="inline-flex min-h-12 items-center gap-2 rounded-full bg-volt px-7 font-extrabold text-ink transition hover:brightness-105 active:scale-95">
+                <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M13 2 4.5 13.5H11L10 22l8.5-11.5H12L13 2Z" fill="currentColor" /></svg>
+                Smash or pass
               </Link>
-              {kits.length > 0 ? (
-                <Link href="/kits" className="inline-flex min-h-12 items-center rounded-full px-6 font-bold text-white ring-2 ring-inset ring-white/50 hover:bg-white/10">
-                  Shop kits
-                </Link>
-              ) : null}
+              <Link href="#feed" className="inline-flex min-h-12 items-center rounded-full px-6 font-bold text-white ring-2 ring-inset ring-white/50 transition hover:bg-white/10 active:scale-95">
+                Browse everything
+              </Link>
             </div>
           </div>
           {pile.length >= 3 ? <PhotoPile items={pile} /> : null}
@@ -188,7 +187,7 @@ export default async function HomePage({ searchParams }: { searchParams: Promise
         ) : (
           <ul className="mt-6 grid grid-cols-2 gap-x-3 gap-y-7 sm:grid-cols-3 md:gap-x-5 lg:grid-cols-4 xl:grid-cols-6">
             {items.map((p) => (
-              <li key={p.slug}><ProductCard p={p} /></li>
+              <li key={p.slug}><ProductCard p={p} morph /></li>
             ))}
           </ul>
         )}

@@ -28,7 +28,7 @@ export function StickyBuyBar({ variants, title }: { variants: V[]; title: string
   }, [variants]);
 
   return (
-    <div className={`fixed inset-x-0 bottom-0 z-40 border-t border-line bg-white/95 px-4 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-3 backdrop-blur transition-transform duration-300 motion-reduce:transition-none md:hidden ${show ? "translate-y-0" : "translate-y-full"}`}
+    <div className={`fixed inset-x-0 bottom-[calc(4.25rem+env(safe-area-inset-bottom))] z-30 border-t border-line bg-white/95 px-4 pb-3 pt-3 backdrop-blur transition-transform duration-300 motion-reduce:transition-none md:hidden ${show ? "translate-y-0" : "pointer-events-none translate-y-[calc(100%+4.25rem)]"}`}
       aria-hidden={!show}>
       <div className="mx-auto flex max-w-7xl items-center gap-3">
         <div className="min-w-0 flex-1">

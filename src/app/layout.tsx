@@ -11,6 +11,7 @@ import { readVisitorId as visitorId } from "@/lib/visitor";
 import { departmentCovers } from "@/lib/storefront/department-covers";
 import ServiceWorkerRegister from "@/components/ServiceWorkerRegister";
 import StoreChrome from "@/components/StoreChrome";
+import { TabBar } from "@/components/TabBar";
 
 // Archivo (SIL Open Font License), variable in weight and width. Bundled locally so builds never depend on a font CDN.
 const archivo = localFont({
@@ -56,6 +57,7 @@ function Icon({ d }: { d: string }) {
 const HEART = "M12 20.5s-7.5-4.4-7.5-10.1A4.4 4.4 0 0 1 12 7.6a4.4 4.4 0 0 1 7.5 2.8c0 5.7-7.5 10.1-7.5 10.1Z";
 const PERSON = "M12 12.5a4.2 4.2 0 1 0 0-8.4 4.2 4.2 0 0 0 0 8.4Zm-7.5 8c.7-3.4 3.7-5.6 7.5-5.6s6.8 2.2 7.5 5.6";
 const SEARCH = "M10.8 18.1a7.3 7.3 0 1 0 0-14.6 7.3 7.3 0 0 0 0 14.6Zm5.2-2.1 4.5 4.5";
+const BAG = "M5.5 8.5h13l-1.1 11.5H6.6L5.5 8.5Zm3.5 0a3 3 0 0 1 6 0";
 
 export default async function RootLayout({ children }: { children: React.ReactNode }) {
   await refreshBrand(db);
@@ -83,53 +85,56 @@ export default async function RootLayout({ children }: { children: React.ReactNo
 
         <StoreChrome>
         <header className="sticky top-0 z-40 border-b border-line bg-white/90 backdrop-blur-md">
-          <div className="mx-auto flex max-w-7xl flex-wrap items-center gap-x-2 gap-y-2 px-4 pb-2 pt-3 md:flex-nowrap md:gap-x-6 md:py-3">
-            <Link href="/" aria-label={`${brand.name} home`} className="order-1 flex min-h-11 shrink-0 items-center rounded-md pr-1 text-[1.7rem] leading-none text-cobalt md:text-[2rem]">
+          <div className="mx-auto flex h-[3.75rem] max-w-7xl items-center gap-2 px-3 md:h-auto md:gap-6 md:px-4 md:py-3">
+            <Link href="/" aria-label={`${brand.name} home`} className="flex min-h-11 shrink-0 items-center rounded-md pr-0.5 text-[1.45rem] leading-none text-cobalt md:pr-1 md:text-[2rem]">
               {brand.logoUrl ? (
                 // eslint-disable-next-line @next/next/no-img-element
-                <img src={brand.logoUrl} alt={brand.name} className="h-8" />
+                <img src={brand.logoUrl} alt={brand.name} className="h-7 md:h-8" />
               ) : <span className="type-wordmark">{brand.logoText}</span>}
             </Link>
 
-            <nav aria-label="Account and cart" className="order-2 ml-auto flex items-center gap-x-0.5 md:order-3 md:ml-0">
-              <Link href="/track" className="hidden min-h-11 items-center rounded-full px-3 text-sm font-semibold text-ink hover:bg-paper lg:inline-flex">Track order</Link>
-              <Link href="/wishlist" aria-label="Saved items" className={`${navLink} relative w-11 justify-center px-0 lg:w-auto lg:px-3`}>
-                <span className="lg:hidden"><Icon d={HEART}/></span><span className="hidden lg:inline">Saved</span>
-                <SavedCount />
-              </Link>
-              <Link href="/account" aria-label="Account" className={`${navLink} w-11 justify-center px-0 lg:w-auto lg:px-3`}>
-                <span className="lg:hidden"><Icon d={PERSON}/></span><span className="hidden lg:inline">Account</span>
-              </Link>
-              <Link href="/cart" aria-label={`Cart, ${cartCount} item${cartCount === 1 ? "" : "s"}`} className="ml-1 inline-flex min-h-11 items-center gap-2 rounded-full bg-cobalt pl-4 pr-1.5 text-sm font-bold text-white hover:brightness-110">
-                Cart
-                <span className="inline-flex h-8 min-w-8 items-center justify-center rounded-full bg-volt px-2 text-sm font-extrabold text-ink">{cartCount}</span>
-              </Link>
-            </nav>
-
-            <form action="/shop" role="search" className="order-3 flex w-full md:order-2 md:w-auto md:max-w-2xl md:flex-1">
+            <form action="/shop" role="search" className="flex min-w-0 flex-1 md:max-w-2xl">
               <label htmlFor="site-search" className="sr-only">Search products</label>
-              <div className="flex h-12 w-full items-center rounded-full bg-paper pl-4 pr-1 ring-1 ring-transparent focus-within:bg-white focus-within:ring-2 focus-within:ring-cobalt">
+              <div className="flex h-11 w-full items-center rounded-full bg-paper pl-3 pr-1 ring-1 ring-transparent focus-within:bg-white focus-within:ring-2 focus-within:ring-cobalt md:h-12 md:pl-4">
                 <span className="text-ink/60"><Icon d={SEARCH}/></span>
                 <input
                   id="site-search"
                   name="q"
                   type="search"
                   autoComplete="off"
-                  placeholder="Search for anything"
-                  className="h-full min-w-0 flex-1 bg-transparent px-3 text-base text-ink placeholder:text-ink/60 focus:outline-none md:text-sm"
+                  enterKeyHint="search"
+                  placeholder="Search anything"
+                  className="h-full min-w-0 flex-1 bg-transparent px-2 text-base text-ink placeholder:text-ink/55 focus:outline-none md:px-3 md:text-sm"
                 />
-                <button type="submit" className="h-10 shrink-0 rounded-full bg-ink px-5 text-sm font-bold text-white hover:bg-cobalt">
+                <button type="submit" className="hidden h-10 shrink-0 rounded-full bg-ink px-5 text-sm font-bold text-white hover:bg-cobalt md:block">
                   Search
                 </button>
               </div>
             </form>
+
+            <nav aria-label="Account and cart" className="flex shrink-0 items-center gap-x-0.5">
+              <Link href="/track" className="hidden min-h-11 items-center rounded-full px-3 text-sm font-semibold text-ink hover:bg-paper lg:inline-flex">Track order</Link>
+              <Link href="/wishlist" aria-label="Saved items" className={`${navLink} relative hidden w-11 justify-center px-0 md:inline-flex lg:w-auto lg:px-3`}>
+                <span className="lg:hidden"><Icon d={HEART}/></span><span className="hidden lg:inline">Saved</span>
+                <SavedCount />
+              </Link>
+              <Link href="/account" aria-label="Account" className={`${navLink} hidden w-11 justify-center px-0 md:inline-flex lg:w-auto lg:px-3`}>
+                <span className="lg:hidden"><Icon d={PERSON}/></span><span className="hidden lg:inline">Account</span>
+              </Link>
+              <Link href="/cart" aria-label={`Cart, ${cartCount} item${cartCount === 1 ? "" : "s"}`} className="relative ml-0.5 inline-flex h-11 min-w-11 items-center justify-center gap-2 rounded-full bg-cobalt text-sm font-bold text-white hover:brightness-110 md:ml-1 md:pl-4 md:pr-1.5">
+                <span className="md:hidden"><Icon d={BAG}/></span>
+                <span className="hidden md:inline">Cart</span>
+                <span className={`absolute -right-1 -top-1 flex h-5 min-w-5 items-center justify-center rounded-full bg-volt px-1 text-[0.7rem] font-extrabold text-ink md:static md:h-8 md:min-w-8 md:px-2 md:text-sm ${cartCount === 0 ? "max-md:hidden" : ""}`}>{cartCount}</span>
+              </Link>
+            </nav>
           </div>
 
-          <nav aria-label="Categories">
+          <nav aria-label="Categories" className="hidden md:block">
             <ul className="scroll-quiet mx-auto flex max-w-7xl gap-2 overflow-x-auto px-4 pb-3">
               <li className="shrink-0"><Link href="/shop" className="inline-flex min-h-10 items-center whitespace-nowrap rounded-full bg-ink px-4 text-sm font-semibold text-white">All</Link></li>
-              <li className="shrink-0"><Link href="/kits" className="inline-flex min-h-10 items-center whitespace-nowrap rounded-full bg-volt px-4 text-sm font-bold text-ink">Kits</Link></li>
-              <li className="shrink-0"><Link href="/spin" className="inline-flex min-h-10 items-center whitespace-nowrap rounded-full bg-cobalt px-4 text-sm font-bold text-white">Daily spin</Link></li>
+              <li className="shrink-0"><Link href="/smash" className="inline-flex min-h-10 items-center whitespace-nowrap rounded-full bg-volt px-4 text-sm font-bold text-ink">Smash or pass</Link></li>
+              <li className="shrink-0"><Link href="/kits" className="inline-flex min-h-10 items-center whitespace-nowrap rounded-full bg-cobalt px-4 text-sm font-bold text-white">Kits</Link></li>
+              <li className="shrink-0"><Link href="/spin" className="inline-flex min-h-10 items-center whitespace-nowrap rounded-full border border-ink px-4 text-sm font-bold text-ink">Daily spin</Link></li>
               {navDepartments.map((c) => (
                 <li key={c.slug} className="shrink-0">
                   <Link href={`/shop?category=${c.slug}`} className="inline-flex min-h-10 items-center whitespace-nowrap rounded-full border border-line px-4 text-sm font-medium text-ink hover:border-ink">
@@ -142,10 +147,12 @@ export default async function RootLayout({ children }: { children: React.ReactNo
         </header>
         </StoreChrome>
 
-        <main id="main" className="mx-auto min-h-[70vh] w-full max-w-7xl px-4 py-5 md:py-8">{children}</main>
+        <main id="main" className="mx-auto min-h-[70vh] w-full max-w-7xl px-4 pb-24 pt-5 md:py-8">{children}</main>
 
-        <StoreChrome>
-        <footer className="on-dark mt-20 bg-ink text-white">
+        <StoreChrome><TabBar /></StoreChrome>
+
+        <StoreChrome hideOn={["/smash"]}>
+        <footer className="on-dark mt-8 bg-ink text-white md:mt-20">
           <div className="mx-auto grid max-w-7xl gap-10 px-4 py-12 md:grid-cols-[1.4fr_1fr_1fr]">
             <div>
               <p className="type-wordmark text-4xl text-white">{brand.name}</p>
@@ -164,7 +171,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
               ))}
             </nav>
           </div>
-          <p className="border-t border-white/10 px-4 py-5 text-center text-xs text-white/60">
+          <p className="border-t border-white/10 px-4 pb-[calc(5.5rem+env(safe-area-inset-bottom))] pt-5 text-center text-xs text-white/60 md:pb-5">
             © {new Date().getFullYear()} {brand.name}. All rights reserved.
           </p>
         </footer>

@@ -1,145 +1,113 @@
+import type { Metadata } from "next";
 import Link from "next/link";
-import { queryProducts, type SortKey } from "@/lib/storefront/search";
+import { queryProducts } from "@/lib/storefront/search";
 import { ProductCard } from "@/components/ProductCard";
-import { FilterDrawer } from "@/components/FilterDrawer";
+import { ShopFilters } from "@/components/ShopFilters";
 import { STOREFRONT_CATEGORIES } from "@/config/categories";
-
+import { departmentCovers } from "@/lib/storefront/department-covers";
+import { priceLabel, readShopParams, shopHref, SORTS, toCents } from "@/lib/storefront/shop-params";
 
 type SP = Record<string, string | string[] | undefined>;
-const s = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v);
 
-const SORTS: { value: SortKey; label: string }[] = [
-  { value: "trending", label: "Trending" },
-  { value: "newest", label: "Newest" },
-  { value: "price-asc", label: "Price: low to high" },
-  { value: "price-desc", label: "Price: high to low" },
-  { value: "discount", label: "Best deals" },
-];
-
-const FIELD = "h-11 w-full rounded-lg border border-neutral-300 bg-white px-3 text-base md:text-sm";
-
-/** Dollar amount from the URL to cents. Anything that is not a non-negative number is ignored. */
-function dollarsToCents(raw: string | undefined): number | undefined {
-  if (!raw) return undefined;
-  const n = Number(raw);
-  return Number.isFinite(n) && n >= 0 ? Math.round(n * 100) : undefined;
+export async function generateMetadata({ searchParams }: { searchParams: Promise<SP> }): Promise<Metadata> {
+  const sp = await searchParams;
+  const p = readShopParams((k) => sp[k]);
+  return { title: p.q ? `“${p.q.slice(0, 60)}”` : "Shop everything" };
 }
 
 export default async function ShopPage({ searchParams }: { searchParams: Promise<SP> }) {
   const sp = await searchParams;
-  const q = s(sp.q)?.trim() || undefined;
-  const category = s(sp.category) || undefined;
-  const sort = (s(sp.sort) as SortKey | undefined) ?? "trending";
-  const minRaw = s(sp.min)?.trim() || undefined;
-  const maxRaw = s(sp.max)?.trim() || undefined;
-  const page = Math.max(1, Math.floor(Number(s(sp.page) ?? 1)) || 1);
+  const p = readShopParams((k) => sp[k]);
+  const page = Math.max(1, Math.floor(Number(Array.isArray(sp.page) ? sp.page[0] : sp.page ?? 1)) || 1);
 
-  const result = await queryProducts({
-    q, category, sort, page,
-    minPrice: dollarsToCents(minRaw),
-    maxPrice: dollarsToCents(maxRaw),
-  });
+  const [result, covers] = await Promise.all([
+    queryProducts({ q: p.q, category: p.category, sort: p.sort, page, minPrice: toCents(p.min), maxPrice: toCents(p.max) }),
+    departmentCovers(STOREFRONT_CATEGORIES.map((c) => c.slug)).catch(() => null),
+  ]);
+  const departments = covers && covers.size > 0 ? STOREFRONT_CATEGORIES.filter((c) => (covers.get(c.slug)?.count ?? 0) > 0) : [...STOREFRONT_CATEGORIES];
 
-  const qs = (over: Record<string, string | undefined>) => {
-    const merged: Record<string, string> = {};
-    for (const [k, v] of Object.entries({ q, category, sort: s(sp.sort), min: minRaw, max: maxRaw, ...over })) {
-      if (v) merged[k] = v;
-    }
-    return `/shop?${new URLSearchParams(merged).toString()}`;
-  };
+  const categoryName = STOREFRONT_CATEGORIES.find((c) => c.slug === p.category)?.name;
+  const heading = p.q ? `“${p.q}”` : categoryName ?? "Shop everything";
+  const price = priceLabel(p.min, p.max);
+  const activeCount = [p.q, p.category, price, p.sort !== "trending" ? p.sort : undefined].filter(Boolean).length;
+  const sortLabel = SORTS.find((s) => s.value === p.sort)?.label;
 
-  const categoryName = STOREFRONT_CATEGORIES.find((c) => c.slug === category)?.name;
-  const heading = q ? `Results for “${q}”` : categoryName ?? "All products";
-  const activeFilters = [q, category, minRaw, maxRaw].filter(Boolean).length;
-  const from = result.total === 0 ? 0 : (result.page - 1) * result.pageSize + 1;
-  const to = Math.min(result.page * result.pageSize, result.total);
-
-  const filterForm = (
-    <form action="/shop" className="space-y-5 text-sm">
-      {sort !== "trending" ? <input type="hidden" name="sort" value={sort} /> : null}
-      <label className="block">
-        <span className="mb-1 block font-medium">Keyword</span>
-        <input name="q" type="search" defaultValue={q ?? ""} placeholder="Title or brand" className={FIELD} />
-      </label>
-      <label className="block">
-        <span className="mb-1 block font-medium">Category</span>
-        <select name="category" defaultValue={category ?? ""} className={FIELD}>
-          <option value="">All categories</option>
-          {STOREFRONT_CATEGORIES.map((c) => <option key={c.slug} value={c.slug}>{c.name}</option>)}
-        </select>
-      </label>
-      <fieldset>
-        <legend className="mb-1 font-medium">Price (USD)</legend>
-        <div className="grid grid-cols-2 gap-2">
-          <label className="block text-neutral-700">
-            Min
-            <input name="min" type="number" inputMode="decimal" min={0} step="any" defaultValue={minRaw ?? ""} placeholder="0" className={`${FIELD} mt-1`} />
-          </label>
-          <label className="block text-neutral-700">
-            Max
-            <input name="max" type="number" inputMode="decimal" min={0} step="any" defaultValue={maxRaw ?? ""} placeholder="Any" className={`${FIELD} mt-1`} />
-          </label>
-        </div>
-      </fieldset>
-      <div className="space-y-3 pt-2">
-        <button type="submit" className="btn-primary w-full">Show results</button>
-        <Link href="/shop" className="inline-flex min-h-11 w-full items-center justify-center text-sm font-semibold underline">Clear all filters</Link>
-      </div>
-    </form>
-  );
+  // One-tap shortcuts. Tapping an active one turns it off.
+  const quick = [
+    { label: "Under $25", on: p.max === "25" && !p.min, href: shopHref(p, p.max === "25" && !p.min ? { max: undefined } : { min: undefined, max: "25" }) },
+    { label: "Biggest deals", on: p.sort === "discount", href: shopHref(p, { sort: p.sort === "discount" ? "trending" : "discount" }) },
+    { label: "New in", on: p.sort === "newest", href: shopHref(p, { sort: p.sort === "newest" ? "trending" : "newest" }) },
+    ...departments.map((d) => ({ label: d.name, on: p.category === d.slug, href: shopHref(p, { category: p.category === d.slug ? undefined : d.slug }) })),
+  ];
+  const removable = [
+    p.q ? { label: `“${p.q}”`, href: shopHref(p, { q: undefined }) } : null,
+    price ? { label: price, href: shopHref(p, { min: undefined, max: undefined }) } : null,
+    p.sort !== "trending" && sortLabel ? { label: sortLabel, href: shopHref(p, { sort: "trending" }) } : null,
+    categoryName ? { label: categoryName, href: shopHref(p, { category: undefined }) } : null,
+  ].filter((x): x is { label: string; href: string } => !!x);
 
   return (
-    <div className="space-y-6">
-      <h1 className="type-wide text-[2rem] md:text-[2.6rem]">{heading}</h1>
-
-      <div className="grid gap-6 md:grid-cols-[240px_minmax(0,1fr)] md:gap-8">
-        <FilterDrawer activeCount={activeFilters}>{filterForm}</FilterDrawer>
-
-        <section aria-label="Products" className="min-w-0">
-          <div className="mb-4 flex flex-wrap items-center justify-between gap-3 border-b border-neutral-200 pb-4">
-            <p className="text-sm text-neutral-700" aria-live="polite">
-              {result.total === 0 ? "No products" : `Showing ${from}–${to} of ${result.total.toLocaleString("en-US")} products`}
-            </p>
-            <form action="/shop" className="flex items-center gap-2">
-              {q ? <input type="hidden" name="q" value={q} /> : null}
-              {category ? <input type="hidden" name="category" value={category} /> : null}
-              {minRaw ? <input type="hidden" name="min" value={minRaw} /> : null}
-              {maxRaw ? <input type="hidden" name="max" value={maxRaw} /> : null}
-              <label htmlFor="sort-select" className="text-sm font-medium">Sort by</label>
-              <select id="sort-select" name="sort" defaultValue={sort} className="h-11 rounded-full border border-neutral-300 bg-white px-4 text-sm">
-                {SORTS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
-              </select>
-              <button type="submit" className="h-11 rounded-full border border-neutral-300 bg-white px-4 text-sm font-semibold hover:border-neutral-900">Sort</button>
-            </form>
-          </div>
-
-          {result.items.length === 0 ? (
-            <div className="rounded-2xl border border-dashed border-neutral-300 p-8 text-center">
-              <p className="font-semibold">No products match these filters.</p>
-              <p className="mt-1 text-sm text-neutral-700">Try a different keyword or clear the filters.</p>
-              <Link href="/shop" className="btn-primary mt-5">Clear all filters</Link>
-            </div>
-          ) : (
-            <ul className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-3 xl:grid-cols-4">
-              {result.items.map((p) => (
-                <li key={p.id}><ProductCard p={p} /></li>
-              ))}
-            </ul>
-          )}
-
-          {result.pages > 1 ? (
-            <nav aria-label="Pagination" className="mt-8 flex items-center justify-center gap-3 text-sm">
-              {result.page > 1 ? (
-                <Link href={qs({ page: String(result.page - 1) })} className="inline-flex min-h-11 items-center rounded-full border border-neutral-300 px-4 font-semibold hover:border-neutral-900">← Previous</Link>
-              ) : null}
-              <span className="text-neutral-700">Page {result.page} of {result.pages}</span>
-              {result.page < result.pages ? (
-                <Link href={qs({ page: String(result.page + 1) })} className="inline-flex min-h-11 items-center rounded-full border border-neutral-300 px-4 font-semibold hover:border-neutral-900">Next →</Link>
-              ) : null}
-            </nav>
-          ) : null}
-        </section>
+    <div className="space-y-5">
+      <div className="flex items-end justify-between gap-4">
+        <div className="min-w-0">
+          <h1 className="type-wide truncate text-[2rem] md:text-[2.8rem]">{heading}</h1>
+          <p className="mt-1 text-sm text-ink/65" aria-live="polite">{result.total === 0 ? "Nothing here yet" : `${result.total.toLocaleString("en-US")} ${result.total === 1 ? "thing" : "things"} to shop`}</p>
+        </div>
+        <Link href="/smash" className="hidden shrink-0 items-center gap-2 rounded-full bg-volt px-5 py-3 text-sm font-extrabold text-ink md:inline-flex">
+          Swipe these instead
+        </Link>
       </div>
+
+      <div className="sticky top-[3.75rem] z-30 -mx-4 border-b border-line bg-white/92 px-4 py-2 backdrop-blur-md md:static md:mx-0 md:border-0 md:bg-transparent md:p-0">
+        <div className="scroll-quiet -mx-4 flex gap-2 overflow-x-auto px-4">
+          <ShopFilters params={p} departments={departments.map((d) => ({ slug: d.slug, name: d.name }))} total={result.total} activeCount={activeCount} />
+          {quick.map((c) => (
+            <Link key={c.label} href={c.href} scroll={false} aria-current={c.on ? "true" : undefined}
+              className={`inline-flex min-h-11 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-4 text-sm font-bold transition active:scale-95 ${c.on ? "bg-cobalt text-white" : "bg-paper text-ink hover:bg-line"}`}>
+              {c.label}{c.on ? <span aria-hidden="true">✕</span> : null}
+            </Link>
+          ))}
+        </div>
+        {removable.length > 1 ? (
+          <div className="mt-2 flex flex-wrap items-center gap-2 text-sm">
+            {removable.map((r) => (
+              <Link key={r.label} href={r.href} className="inline-flex min-h-9 items-center gap-1.5 rounded-full border border-ink/20 px-3 font-semibold text-ink">
+                {r.label}<span aria-hidden="true">✕</span><span className="sr-only">remove</span>
+              </Link>
+            ))}
+            <Link href="/shop" className="inline-flex min-h-9 items-center px-2 font-bold text-cobalt underline">Clear all</Link>
+          </div>
+        ) : null}
+      </div>
+
+      {result.items.length === 0 ? (
+        <div className="rounded-[28px] bg-paper p-8 text-center">
+          <p className="type-wide text-xl">No matches</p>
+          <p className="mt-2 text-sm text-ink/70">Try fewer filters or a different word.</p>
+          <div className="mt-5 flex flex-wrap justify-center gap-3">
+            <Link href="/shop" className="inline-flex min-h-12 items-center rounded-full bg-cobalt px-6 font-extrabold text-white">Clear all filters</Link>
+            <Link href="/smash" className="inline-flex min-h-12 items-center rounded-full bg-volt px-6 font-extrabold text-ink">Swipe the store</Link>
+          </div>
+        </div>
+      ) : (
+        <ul className="grid grid-cols-2 gap-x-3 gap-y-7 sm:gap-x-4 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
+          {result.items.map((it) => (
+            <li key={it.id}><ProductCard p={it} morph /></li>
+          ))}
+        </ul>
+      )}
+
+      {result.pages > 1 ? (
+        <nav aria-label="Pages" className="flex items-center justify-center gap-3 pt-4 text-sm">
+          {result.page > 1 ? (
+            <Link href={shopHref(p, { page: String(result.page - 1) })} className="inline-flex min-h-12 items-center rounded-full bg-paper px-5 font-bold">Back</Link>
+          ) : null}
+          <span className="text-ink/65">Page {result.page} of {result.pages}</span>
+          {result.page < result.pages ? (
+            <Link href={shopHref(p, { page: String(result.page + 1) })} className="inline-flex min-h-12 items-center rounded-full bg-ink px-6 font-extrabold text-white">More</Link>
+          ) : null}
+        </nav>
+      ) : null}
     </div>
   );
 }

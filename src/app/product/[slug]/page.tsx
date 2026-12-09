@@ -104,7 +104,7 @@ export default async function ProductPage({ params, searchParams }: { params: Pr
       </nav>
 
       <div className="grid gap-8 md:grid-cols-2 md:gap-12">
-        <ProductGallery images={images} title={product.title}>
+        <ProductGallery images={images} title={product.title} slug={product.slug}>
           {onSale && offPct >= 1 ? <span className="absolute left-4 top-4 rounded-full bg-volt px-3 py-1.5 text-sm font-extrabold text-ink">{offPct}% off</span> : null}
           <HeartButton slug={product.slug} title={product.title} className="absolute right-2.5 top-2.5" />
         </ProductGallery>
@@ -300,7 +300,7 @@ export default async function ProductPage({ params, searchParams }: { params: Pr
         <section aria-labelledby="also-heading">
           <h2 id="also-heading" className="type-wide mb-5 text-[1.6rem]">You might also like</h2>
           <div className="grid grid-cols-2 gap-x-4 gap-y-8 md:grid-cols-4">
-            {also.map((r) => <ProductCard key={r.card.id} p={r.card} />)}
+            {also.map((r) => <ProductCard key={r.card.id} p={r.card} morph />)}
           </div>
         </section>
       ) : null}

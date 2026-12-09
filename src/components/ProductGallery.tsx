@@ -1,13 +1,13 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { ViewTransition, useEffect, useRef, useState } from "react";
 import { ProductImage } from "@/components/ProductImage";
 
 /**
  * Photos swipe sideways on phones (scroll snap) with dots underneath; on bigger screens thumbnails pick the photo.
  * Thumbnails and arrows are real buttons with names and pressed state.
  */
-export function ProductGallery({ images, title, children }: { images: string[]; title: string; children?: React.ReactNode }) {
+export function ProductGallery({ images, title, slug, children }: { images: string[]; title: string; slug?: string; children?: React.ReactNode }) {
   const [active, setActive] = useState(0);
   const track = useRef<HTMLDivElement>(null);
   const count = Math.max(images.length, 1);
@@ -32,6 +32,7 @@ export function ProductGallery({ images, title, children }: { images: string[]; 
   return (
     <div className="space-y-3 md:sticky md:top-44 md:self-start">
       <div className="relative">
+        <ViewTransition name={slug ? `product-${slug}` : undefined} share="morph" default="none">
         <div ref={track} className="scroll-quiet flex aspect-square snap-x snap-mandatory overflow-x-auto overscroll-x-contain rounded-[28px] bg-paper"
           role="group" aria-roledescription="carousel" aria-label={`${title} photos`}>
           {(images.length ? images : [undefined]).map((src, i) => (
@@ -45,6 +46,7 @@ export function ProductGallery({ images, title, children }: { images: string[]; 
             </div>
           ))}
         </div>
+        </ViewTransition>
         {children}
         {images.length > 1 ? (
           <>

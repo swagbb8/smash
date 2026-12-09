@@ -24,7 +24,7 @@ export default async function SavedPage() {
         </div>
       ) : (
         <div className="grid grid-cols-2 gap-x-4 gap-y-8 md:grid-cols-4 lg:grid-cols-5">
-          {cards.map((c) => <ProductCard key={c.slug} p={c} />)}
+          {cards.map((c) => <ProductCard key={c.slug} p={c} morph />)}
         </div>
       )}
     </div>
