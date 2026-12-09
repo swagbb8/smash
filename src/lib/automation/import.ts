@@ -24,6 +24,8 @@ export interface ImportReport {
   errors: { externalId?: string; message: string }[];
   /** Set when resuming from a stored cursor: the page each keyword started from. */
   resumedFrom?: Record<string, number>;
+  /** Products skipped because they were checked recently (saves supplier API points). */
+  skippedRecent?: number;
   /** True when every keyword finished its pass (or is waiting out the rescan interval). */
   complete?: boolean;
   /** Catalogue size, only when the supplier API reports one. */
@@ -38,7 +40,7 @@ export const DEFAULT_RESCAN_AFTER_MS = 7 * 24 * 3_600_000;
  * or an unreachable supplier never breaks the rest of the site.
  */
 export interface ImportOptions {
-    keywords?: string[]; pagesPerKeyword?: number; /** Pages to read per keyword in this run, counted from its resume cursor. */ pagesPerVisit?: number; /** Stop importing new pages once the database is this big (Neon Free suspends the database at its storage cap). */ maxDatabaseBytes?: number; pageSize?: number; policy?: PricingPolicy; deadline?: number;
+    keywords?: string[]; pagesPerKeyword?: number; /** Pages to read per keyword in this run, counted from its resume cursor. */ pagesPerVisit?: number; /** Stop importing new pages once the database is this big (Neon Free suspends the database at its storage cap). */ maxDatabaseBytes?: number; /** Skip products whose listing was checked within this many ms; stock sync keeps them fresh. */ skipCheckedWithinMs?: number; pageSize?: number; policy?: PricingPolicy; deadline?: number;
     // keyword-search walk (automation): resume from DiscoveryCursor rows
     resume?: boolean; rescanAfterMs?: number; maxPages?: number;
     // catalogue walk (adapters with listCatalogPage): cursor stored on the supplier row
@@ -208,8 +210,15 @@ async function importInner(db: PrismaClient, adapter: SupplierAdapter, opts: Imp
         if (cursor) await db.discoveryCursor.update({ where: { id: cursor.id }, data: { completedAt: new Date(), passes: { increment: 1 } } });
         break;
       }
+      const recent = opts.skipCheckedWithinMs
+        ? new Set((await db.supplierListing.findMany({
+            where: { supplierId: supplier.id, externalId: { in: summaries.map((x) => x.externalId) }, lastCheckedAt: { gt: new Date(Date.now() - opts.skipCheckedWithinMs) } },
+            select: { externalId: true },
+          })).map((l) => l.externalId))
+        : new Set<string>();
       for (const s of summaries) {
         report.scanned++;
+        if (recent.has(s.externalId)) { report.skippedRecent = (report.skippedRecent ?? 0) + 1; continue; }
         try {
           const detail = await adapter.getProduct(s.externalId);
           if (!detail) continue;

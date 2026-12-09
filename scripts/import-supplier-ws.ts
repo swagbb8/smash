@@ -25,7 +25,7 @@ async function main() {
     let done = 0;
     for (const kw of keywords) {
       if (Date.now() > deadline) break;
-      const one = await importFromSupplier(db, adapter!, { keywords: [kw], pageSize, deadline, resume, maxPages: perKeyword, maxDatabaseBytes: Number(process.env.IMPORT_MAX_DB_MB ?? 850) * 1048576 });
+      const one = await importFromSupplier(db, adapter!, { keywords: [kw], pageSize, deadline, resume, maxPages: perKeyword, maxDatabaseBytes: Number(process.env.IMPORT_MAX_DB_MB ?? 850) * 1048576, skipCheckedWithinMs: 3 * 86_400_000 });
       r = { scanned: r.scanned + one.scanned, published: r.published + one.published, excluded: r.excluded + one.excluded, held: r.held + one.held,
         errors: [...r.errors, ...one.errors.filter((e) => !e.message.startsWith("time budget reached"))] };
       if (one.errors.some((e) => /rate limit|storage cap/i.test(e.message))) break;
