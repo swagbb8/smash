@@ -2,6 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { PRICE_PRESETS, SORTS, shopHref, type ShopParams } from "@/lib/storefront/shop-params";
 
 type Dept = { slug: string; name: string };
@@ -18,6 +19,8 @@ export function ShopFilters({ params, departments, total, activeCount }: { param
   const sheet = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const dragY = useRef<{ start: number; dy: number } | null>(null);
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => setMounted(true), []);
 
   useEffect(() => { setDraft(params); setCount(total); }, [params, total]);
 
@@ -70,6 +73,7 @@ export function ShopFilters({ params, departments, total, activeCount }: { param
         Filter{activeCount ? <span className="flex h-5 min-w-5 items-center justify-center rounded-full bg-volt px-1 text-xs font-extrabold text-ink">{activeCount}</span> : null}
       </button>
 
+      {mounted ? createPortal(
       <div className={`fixed inset-0 z-50 ${open ? "" : "pointer-events-none"}`} inert={!open}>
         <div onClick={close} className={`absolute inset-0 bg-ink/50 backdrop-blur-[2px] transition-opacity duration-300 ${open ? "opacity-100" : "opacity-0"}`} />
         <div ref={sheet} role="dialog" aria-modal="true" aria-labelledby="filter-title"
@@ -140,7 +144,7 @@ export function ShopFilters({ params, departments, total, activeCount }: { param
             </button>
           </div>
         </div>
-      </div>
+      </div>, document.body) : null}
     </>
   );
 }
