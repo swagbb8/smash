@@ -4,6 +4,9 @@ import { db } from "@/lib/db";
 import { storefrontKits } from "@/lib/kits/queries";
 import { KitCard } from "@/components/KitCard";
 
+// Kits change with stock, so the page is rendered per request (and the database is not available at build time).
+export const dynamic = "force-dynamic";
+
 export const metadata: Metadata = { title: "Kits", description: "Sets of products that go together, ready to add in one tap." };
 
 export default async function KitsPage() {
