@@ -20,8 +20,7 @@ import { SubscribeForm } from "@/components/SubscribeForm";
 import { ReviewForm } from "@/components/ReviewForm";
 import { ProductGallery } from "@/components/ProductGallery";
 import { ProductSafetyPanel } from "@/components/ProductSafetyPanel";
-import { formatDescription } from "@/lib/catalog/description";
-import { stripClaims } from "@/lib/compliance/claims";
+import { aboutThisItem } from "@/lib/catalog/about";
 import { buildSafetyView } from "@/lib/compliance/product-page";
 
 interface Flash { subError?: string; subscribed?: string; reviewError?: string; reviewed?: string }
@@ -84,15 +83,7 @@ export default async function ProductPage({ params, searchParams }: { params: Pr
   const offPct = onSale ? Math.round((1 - first!.priceCents / first!.compareAtCents!) * 100) : 0;
   // Descriptions are shown through the claims filter; disease-claim sentences never reach the page. The supplier's
   // HTML is first turned into readable sentences and a short spec list (seller-only fields dropped).
-  const formatted = formatDescription(product.description, { title: product.title });
-  const titleKey = product.title.toLowerCase().replace(/[^a-z0-9]+/g, "");
-  const aboutLines = formatted.paragraphs
-    .map((p) => stripClaims(p).text.trim())
-    .filter((l) => l && l.toLowerCase().replace(/[^a-z0-9]+/g, "") !== titleKey);
-  const specRows = formatted.specs.map(([k, v]) => [k, stripClaims(v).text.trim()] as const).filter(([, v]) => v);
-  const fallbackDescription = aboutLines.length || specRows.length ? "shown" : buildSafetyView(product).description;
-  // A description that only repeats the product name adds nothing, so the section is left out.
-  const safeDescription = fallbackDescription && fallbackDescription.toLowerCase().replace(/[^a-z0-9]+/g, "") === titleKey ? "" : fallbackDescription;
+  const { lines: aboutLines, specs: specRows, plain: safeDescription } = aboutThisItem(product.description, product.title, () => buildSafetyView(product).description);
 
   return (
     <article className="space-y-12 pb-24 md:pb-0">
@@ -257,7 +248,7 @@ export default async function ProductPage({ params, searchParams }: { params: Pr
             </div>
           ) : null}
         </section>
-      ) : safeDescription && safeDescription !== "shown" ? (
+      ) : safeDescription ? (
         <section aria-labelledby="description-heading" className="max-w-3xl">
           <h2 id="description-heading" className="type-wide text-[1.6rem]">About this item</h2>
           <p className="mt-3 whitespace-pre-line leading-relaxed text-ink/85">{safeDescription}</p>

@@ -7,6 +7,7 @@ Ground rules for every run: preview only (never remove the password or go public
 new paid services, SMASH Drink Lab stays deferred, foods/drinks/supplements stay held until labels are reviewed.
 
 ## Done
+- 2026-12-09: Product page: swipe gallery (8 photos), option chips, sticky phone buy bar, Added-to-cart toast, delivery estimate from the supplier's quoted time (+3 handling days), real free-shipping threshold and return window, Goes with this from kits, restyled reviews. Netlify badge turned off (it covered the buy bar).
 - 2026-12-09: Save hearts on every product card (synced, count in the header), restyled Saved page; split dimensions in titles rejoined.
 - 2026-12-09: Daily spin — one free spin a day, real single-use codes (5/10/15%, $20 min, 48h), profit guard caps the discount at the minimum-profit floor; /spin page, home banner, header chip, cart prefill.
 - [x] 2026-12-07 Storefront redesign (cobalt/volt theme, wide display type, hero photo pile, department photo tiles)
@@ -18,7 +19,6 @@ new paid services, SMASH Drink Lab stays deferred, foods/drinks/supplements stay
 ## Next
 - [ ] More CJ category sweeps (pages 2-5 of each kit category in /tmp/cjcat-kw.txt style lists) so every kit fills; rebuild kits
 - [ ] Needs Ash's OK first (they change prices): kit bundle savings, buy-2-save offers. Real discounts only, each one kept above the minimum profit. (Daily spin approved and done.)
-- [ ] Product page upgrade: swipeable photo gallery, sticky add-to-cart bar on phones, delivery estimate, "Goes with" items from the same kit
 - [ ] Instant search suggestions while typing (top matches with photos)
 - [ ] Kit savings: a small bundle discount at checkout when a whole kit is in the cart, only where every item keeps the minimum profit
 - [ ] Category pages: department photo banner and sub-category chips
