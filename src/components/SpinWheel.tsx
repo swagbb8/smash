@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 type Result = { percent: number; code: string; expiresAt: string };
 
@@ -29,6 +29,8 @@ export function SpinWheel({ initial }: { initial: (Result & { used?: boolean }) 
   const [spinning, setSpinning] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const panel = useRef<HTMLDivElement>(null);
+  useEffect(() => { if (result && result !== initial) panel.current?.scrollIntoView({ behavior: "smooth", block: "center" }); }, [result, initial]);
 
   async function spin() {
     if (spinning || result) return;
@@ -57,8 +59,8 @@ export function SpinWheel({ initial }: { initial: (Result & { used?: boolean }) 
   }
 
   return (
-    <div className="grid items-center gap-10 md:grid-cols-2">
-      <div className="relative mx-auto w-full max-w-[22rem]">
+    <div className="grid items-center gap-6 md:grid-cols-2 md:gap-10">
+      <div className="relative mx-auto w-full max-w-[15rem] sm:max-w-[22rem]">
         <svg viewBox="-110 -118 220 228" className="w-full" aria-hidden="true">
           <g style={{ transform: `rotate(${rotation}deg)`, transition: spinning ? "transform 4.2s cubic-bezier(.15,.75,.2,1)" : "none" }} className="motion-reduce:!transition-none">
             {WEDGES.map((p, i) => {
@@ -79,7 +81,7 @@ export function SpinWheel({ initial }: { initial: (Result & { used?: boolean }) 
         </svg>
       </div>
 
-      <div className="text-center md:text-left" aria-live="polite">
+      <div ref={panel} className="text-center md:text-left" aria-live="polite">
         {result ? (
           <div className="rounded-[28px] bg-paper p-6">
             <p className="text-sm font-semibold text-cobalt">{initial && result === initial ? "Your spin today" : "You won"}</p>

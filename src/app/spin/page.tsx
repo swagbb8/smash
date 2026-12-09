@@ -11,7 +11,7 @@ export default async function SpinPage() {
   const today = await todaysSpin(db, await readVisitorId()).catch(() => null);
   const initial = today ? { percent: today.percent, code: today.code, expiresAt: today.expiresAt.toISOString(), used: today.used } : null;
   return (
-    <div className="space-y-10">
+    <div className="space-y-6 md:space-y-10">
       <div className="max-w-2xl">
         <h1 className="type-wide text-[2.4rem] md:text-[3.4rem]">Daily spin</h1>
         <p className="mt-3 text-base text-ink/75">Spin once a day and win a discount code for your next order.</p>

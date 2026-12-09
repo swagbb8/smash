@@ -19,6 +19,12 @@ describe("cleanProductTitle", () => {
     expect(c("1Wish Diamond Ring")).toBe("Wish Diamond Ring");
   });
 
+  it("rejoins dimensions split by spaces, but leaves other spaced numbers alone", () => {
+    expect(c("1 0 0x31x71cm Silver Stainless Steel Barbecue")).toBe("100x31x71cm Silver Stainless Steel Barbecue");
+    expect(c("Faucet For 1 2 3 Compartment Sink")).toBe("Faucet For 1 2 3 Compartment Sink");
+    expect(c("Rack 2 x 4 ft")).toBe("Rack 2 x 4 ft");
+  });
+
   it("leaves normal titles alone", () => {
     for (const t of ["1080P HD Webcam", "Pet Toy Cotton Rope Ball", "Women's Slim-fit Pullover, Knitted Sweater", "Shaker Bottle 700ml"]) expect(c(t)).toBe(t);
   });

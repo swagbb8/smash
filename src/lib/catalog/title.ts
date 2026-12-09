@@ -19,6 +19,7 @@ export function cleanProductTitle(raw: string): string {
   t = t
     .replace(/\b([A-Z]),([a-z]{2,})\b/g, "$1$2") // "T,oyota" -> "Toyota", "S,upra" -> "Supra"
     .replace(/^1(?=[A-Z][a-z])/, "") // "1Set Of Rings" -> "Set Of Rings"
+    .replace(/\b\d(?: \d)+(?=x\d)/g, (m) => m.replace(/ /g, "")) // "1 0 0x31x71cm" -> "100x31x71cm"
     .replace(/\s+/g, " ")
     .replace(/\s+([,.;:])/g, "$1")
     .replace(/([,;:])(?:\s*[,;:])+/g, "$1")
