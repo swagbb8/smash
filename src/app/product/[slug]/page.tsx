@@ -2,13 +2,13 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { db } from "@/lib/db";
 import { money } from "@/lib/format";
-import { addToCartAction } from "../../actions";
 import { currentCustomer } from "@/lib/accounts/session";
 import { sellableProductWhere } from "@/lib/storefront/visibility";
 import { readRecentSlugs } from "@/lib/storefront/recent-server";
 import { cardsForSlugs, customersAlsoViewed } from "@/lib/storefront/recommendations";
 import { deliveryEstimate, formatDeliveryDate } from "@/lib/storefront/delivery";
 import { StickyBuyBar } from "@/components/StickyBuyBar";
+import { BuyButton, BuyForm } from "@/components/BuyForm";
 import { getPricingPolicy } from "@/lib/commerce/policy";
 import { getSupportPolicy } from "@/lib/support/policy";
 import { HeartButton } from "@/components/Saved";
@@ -85,13 +85,18 @@ export default async function ProductPage({ params, searchParams }: { params: Pr
   // Descriptions are shown through the claims filter; disease-claim sentences never reach the page. The supplier's
   // HTML is first turned into readable sentences and a short spec list (seller-only fields dropped).
   const formatted = formatDescription(product.description, { title: product.title });
-  const aboutLines = formatted.paragraphs.map((p) => stripClaims(p).text.trim()).filter(Boolean);
+  const titleKey = product.title.toLowerCase().replace(/[^a-z0-9]+/g, "");
+  const aboutLines = formatted.paragraphs
+    .map((p) => stripClaims(p).text.trim())
+    .filter((l) => l && l.toLowerCase().replace(/[^a-z0-9]+/g, "") !== titleKey);
   const specRows = formatted.specs.map(([k, v]) => [k, stripClaims(v).text.trim()] as const).filter(([, v]) => v);
-  const safeDescription = aboutLines.length || specRows.length ? "shown" : buildSafetyView(product).description;
+  const fallbackDescription = aboutLines.length || specRows.length ? "shown" : buildSafetyView(product).description;
+  // A description that only repeats the product name adds nothing, so the section is left out.
+  const safeDescription = fallbackDescription && fallbackDescription.toLowerCase().replace(/[^a-z0-9]+/g, "") === titleKey ? "" : fallbackDescription;
 
   return (
     <article className="space-y-12 pb-24 md:pb-0">
-      <nav aria-label="Breadcrumb">
+      <nav aria-label="Breadcrumb" className="-mb-8">
         <ol className="flex flex-wrap items-center text-sm text-ink/65">
           <li className="flex items-center"><Link href="/" className="inline-flex min-h-11 min-w-11 items-center justify-center hover:text-ink hover:underline">Home</Link></li>
           {product.category ? (
@@ -143,7 +148,7 @@ export default async function ProductPage({ params, searchParams }: { params: Pr
           )}
 
           {product.variants.length > 0 ? (
-            <form id="buy" action={addToCartAction} className="space-y-5">
+            <BuyForm>
               {product.variants.length === 1 ? (
                 <input type="hidden" name="variantId" value={product.variants[0].id} />
               ) : product.variants.length <= 12 ? (
@@ -175,9 +180,9 @@ export default async function ProductPage({ params, searchParams }: { params: Pr
                   Qty
                   <input name="quantity" type="number" inputMode="numeric" min={1} max={20} defaultValue={1} className="mt-2 h-14 w-20 rounded-xl border-2 border-line bg-white px-3 text-center text-base font-semibold" />
                 </label>
-                <button type="submit" className="inline-flex h-14 flex-1 items-center justify-center rounded-full bg-cobalt text-lg font-extrabold text-white shadow-[0_12px_24px_-12px_rgba(43,54,245,0.8)] hover:brightness-110">Add to cart</button>
+                <BuyButton />
               </div>
-            </form>
+            </BuyForm>
           ) : (
             <p className="rounded-2xl bg-paper p-4 text-sm text-ink/80">This item can&apos;t be ordered right now.</p>
           )}

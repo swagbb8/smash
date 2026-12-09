@@ -20,6 +20,22 @@ export async function addToCartAction(formData: FormData) {
   revalidatePath("/", "layout");
 }
 
+export type AddState = { status: "added"; at: number } | { status: "error"; message: string; at: number } | null;
+
+/** Product page version of add to cart: stays on the page and reports back so the page can confirm it. */
+export async function addToCartWithStateAction(_prev: AddState, formData: FormData): Promise<AddState> {
+  const variantId = String(formData.get("variantId") ?? "");
+  const quantity = Number(formData.get("quantity") ?? 1);
+  try {
+    await addToCart(await visitorId(), variantId, Number.isFinite(quantity) ? quantity : 1);
+  } catch {
+    return { status: "error", message: "This option can't be added right now. Pick another or try again.", at: Date.now() };
+  }
+  revalidatePath("/cart");
+  revalidatePath("/", "layout");
+  return { status: "added", at: Date.now() };
+}
+
 export async function updateCartAction(formData: FormData) {
   const id = await visitorId();
   await setCartQuantity(id, String(formData.get("variantId")), Number(formData.get("quantity")));
