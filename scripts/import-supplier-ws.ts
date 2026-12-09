@@ -22,12 +22,15 @@ async function main() {
   const perKeyword = process.env.PER_KEYWORD_PAGES ? Number(process.env.PER_KEYWORD_PAGES) : 0;
   let r = { scanned: 0, published: 0, excluded: 0, held: 0, errors: [] as { message: string }[] };
   if (perKeyword > 0) {
+    let done = 0;
     for (const kw of keywords) {
       if (Date.now() > deadline) break;
       const one = await importFromSupplier(db, adapter!, { keywords: [kw], pageSize, deadline, resume, maxPages: perKeyword });
       r = { scanned: r.scanned + one.scanned, published: r.published + one.published, excluded: r.excluded + one.excluded, held: r.held + one.held,
         errors: [...r.errors, ...one.errors.filter((e) => !e.message.startsWith("time budget reached"))] };
       if (one.errors.some((e) => /rate limit/i.test(e.message))) break;
+      done += 1;
+      if (done % 10 === 0) console.log(JSON.stringify({ at: new Date().toISOString().slice(11, 19), keywordsDone: done, of: keywords.length, scanned: r.scanned, published: r.published, held: r.held, excluded: r.excluded }));
     }
   } else {
     r = await importFromSupplier(db, adapter!, { keywords, pageSize, deadline, resume, maxPages: process.env.MAX_PAGES ? Number(process.env.MAX_PAGES) : undefined });

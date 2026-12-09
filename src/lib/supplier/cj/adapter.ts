@@ -17,6 +17,7 @@ import { CJClient } from "./client";
  * Verified against developers.cjdropshipping.com:
  *   GET  /product/listV2            (keyWord, page, size, categoryId, countryCode)
  *   GET  /product/query             (pid | productSku | variantSku, countryCode)
+ *   GET  /product/stock/getInventoryByPid (pid) — per-variant stock by warehouse country, for China-warehouse items
  *   POST /logistic/freightCalculate (startCountryCode, endCountryCode, products[{vid, quantity}])
  *   POST /shopping/order/createOrderV2 (payType=3 = create only, no balance charge)
  *
@@ -33,7 +34,8 @@ export class CJAdapter implements SupplierAdapter {
   // CJ parcel freight from its warehouses is priced by weight, so imports can reuse a quote per weight band.
   readonly freightPricedByWeight = true;
 
-  constructor(private readonly client: CJClient, private readonly countryCode = "US") {}
+  /** countryCode limits search to one warehouse country (e.g. "US"); null searches every CJ warehouse. Orders ship from CN either way. */
+  constructor(private readonly client: CJClient, private readonly countryCode: string | null = null) {}
 
   async searchProducts(q: { keyword?: string; categoryId?: string; page: number; pageSize: number }): Promise<SupplierProductSummary[]> {
     type Item = { id: string; nameEn: string; bigImage?: string; sellPrice?: string | number; categoryName?: string; threeCategoryName?: string | null };
@@ -43,7 +45,7 @@ export class CJAdapter implements SupplierAdapter {
       `/product/listV2?${new URLSearchParams({
         page: String(q.page),
         size: String(Math.min(100, q.pageSize)),
-        countryCode: this.countryCode,
+        ...(this.countryCode ? { countryCode: this.countryCode } : {}),
         ...(q.keyword ? { keyWord: q.keyword } : {}),
         ...(q.categoryId ? { categoryId: q.categoryId } : {}),
       })}`,
@@ -75,9 +77,26 @@ export class CJAdapter implements SupplierAdapter {
         inventories?: Array<{ totalInventory?: number }> | null;
         inventoryNum?: number | null;
       }>;
-    } | null>(`/product/query?${new URLSearchParams({ pid: externalId, countryCode: this.countryCode })}`);
+    } | null>(`/product/query?${new URLSearchParams({ pid: externalId, ...(this.countryCode ? { countryCode: this.countryCode } : {}) })}`);
     const p = res.data;
     if (!p) return null;
+    const stockOf = (v: { inventories?: Array<{ totalInventory?: number }> | null; inventoryNum?: number | null }) =>
+      v.inventories?.length ? v.inventories.reduce((s, i) => s + (i.totalInventory ?? 0), 0) : (v.inventoryNum ?? 0);
+    // Products in CJ's China warehouses report no stock here; their stock comes from getInventoryByPid.
+    // Only stock in the warehouse country orders ship from counts (CN unless the adapter is limited to one country).
+    let byVid: Map<string, number> | null = null;
+    if ((p.variants ?? []).length > 0 && (p.variants ?? []).every((v) => stockOf(v) === 0)) {
+      try {
+        const inv = await this.client.get<{ variantInventories?: Array<{ vid: string; inventory?: Array<{ countryCode?: string; totalInventory?: number }> }> } | null>(
+          `/product/stock/getInventoryByPid?${new URLSearchParams({ pid: externalId })}`,
+        );
+        const ship = this.countryCode ?? "CN";
+        byVid = new Map((inv.data?.variantInventories ?? []).map((x) => [x.vid, (x.inventory ?? []).filter((i) => i.countryCode === ship).reduce((s, i) => s + (i.totalInventory ?? 0), 0)]));
+      } catch (e) {
+        if (e instanceof Error && /rate|budget|limit/i.test(e.message)) throw e;
+        byVid = null; // stock unknown: the variants stay at 0 and the product is not published
+      }
+    }
     return {
       externalId: p.pid,
       title: p.productNameEn,
@@ -91,7 +110,7 @@ export class CJAdapter implements SupplierAdapter {
         optionLabel: v.variantNameEn ?? v.variantSku ?? v.vid,
         costCents: toCents(v.variantSellPrice),
         // Live responses carry inventoryNum and inventories: null; per-warehouse inventories are summed when present.
-        stock: v.inventories?.length ? v.inventories.reduce((s, i) => s + (i.totalInventory ?? 0), 0) : (v.inventoryNum ?? 0),
+        stock: byVid ? (byVid.get(v.vid) ?? 0) : stockOf(v),
         weightGrams: v.variantWeight,
       })),
     };

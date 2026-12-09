@@ -1,3 +1,4 @@
+import { cjWarehouseCountry } from "./registry";
 import type { PrismaClient } from "@prisma/client";
 import { decryptJson, encryptJson, maskedPreview } from "../security/secrets";
 import { definitionFor, type SupplierDefinition } from "./definitions";
@@ -108,7 +109,7 @@ export async function buildAdapterFor(db: PrismaClient, code: string, fetchImpl?
   const bundle = await readBundle(db, code);
   if (def.code === "cj") {
     if (!bundle.apiKey) return null;
-    return new CJAdapter(new CJClient({ apiKey: bundle.apiKey, requestsPerSecond: 1, fetchImpl: fetchImpl as never }), "US");
+    return new CJAdapter(new CJClient({ apiKey: bundle.apiKey, requestsPerSecond: 1, fetchImpl: fetchImpl as never }), cjWarehouseCountry(process.env.CJ_COUNTRY_CODE));
   }
   if (def.code === "aliexpress") {
     if (!bundle.appKey || !bundle.appSecret) return null;

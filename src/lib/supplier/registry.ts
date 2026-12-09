@@ -30,7 +30,13 @@ registerSupplier("cj", (env) => {
   const key = env.CJ_API_KEY;
   if (!key) return null;
   const rps = Number(env.CJ_REQUESTS_PER_SECOND ?? 1);
-  return new CJAdapter(new CJClient({ apiKey: key, requestsPerSecond: rps }), env.CJ_COUNTRY_CODE ?? "US");
+  return new CJAdapter(new CJClient({ apiKey: key, requestsPerSecond: rps }), cjWarehouseCountry(env.CJ_COUNTRY_CODE));
 });
 
 registerSupplier("mock", () => new MockSupplier());
+
+/** CJ_COUNTRY_CODE: unset or "ALL" searches every CJ warehouse; a country code such as "US" limits search to it. */
+export function cjWarehouseCountry(v: string | undefined): string | null {
+  const c = (v ?? "").trim().toUpperCase();
+  return c === "" || c === "ALL" ? null : c;
+}

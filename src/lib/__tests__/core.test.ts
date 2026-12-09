@@ -68,6 +68,30 @@ describe("CJClient auth + throttle", () => {
     expect(d?.variants[0]).toMatchObject({ externalVariantId: "V1", costCents: 265, stock: 15, weightGrams: 120 });
   });
 
+  it("reads China-warehouse stock from getInventoryByPid when the product lookup has none", async () => {
+    const token = { code: 200, result: true, data: { accessToken: "A", refreshToken: "R", accessTokenExpiryDate: new Date(Date.now() + 1e9).toISOString() } };
+    const urls: string[] = [];
+    const fetchImpl = async (url: string) => {
+      urls.push(url);
+      if (url.includes("getAccessToken")) return jsonRes(token);
+      if (url.includes("getInventoryByPid")) return jsonRes({ code: 200, result: true, data: { variantInventories: [
+        { vid: "V1", inventory: [{ countryCode: "CN", totalInventory: 5869 }, { countryCode: "US", totalInventory: 4 }] },
+        { vid: "V2", inventory: [{ countryCode: "US", totalInventory: 9 }] },
+      ] } });
+      return jsonRes({ code: 200, result: true, data: { pid: "P2", productNameEn: "Shawl", productImageSet: [], sellPrice: "3.10", variants: [
+        { vid: "V1", variantSellPrice: 3.1, inventories: null, inventoryNum: null },
+        { vid: "V2", variantSellPrice: 3.1, inventories: null, inventoryNum: 0 },
+      ] } });
+    };
+    const d = await new CJAdapter(new CJClient({ apiKey: "k", fetchImpl, sleep: async () => {} })).getProduct("P2");
+    // Orders ship from CN, so only CN stock counts.
+    expect(d?.variants.map((v) => v.stock)).toEqual([5869, 0]);
+    expect(urls.some((u) => u.includes("/product/query") && !u.includes("countryCode"))).toBe(true);
+    // An adapter limited to US counts US stock instead.
+    const us = await new CJAdapter(new CJClient({ apiKey: "k", fetchImpl, sleep: async () => {} }), "US").getProduct("P2");
+    expect(us?.variants.map((v) => v.stock)).toEqual([4, 9]);
+  });
+
   it("surfaces CJ error envelopes as non-retryable SupplierError", async () => {
     const fetchImpl = async (url: string) =>
       url.includes("getAccessToken")
