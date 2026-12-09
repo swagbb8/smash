@@ -21,6 +21,10 @@ describe("formatDescription", () => {
     expect(r.paragraphs).toEqual(["Natural seashells for crafting: hand-picked and cleaned, ready to paint or glue."]);
   });
 
+  it("drops empty headings like 'Size:' and 'Packing list:'", () => {
+    expect(f("<p>Size:</p><p>Choose one size up for a loose fit.</p><p>Packing list:</p>").paragraphs).toEqual(["Choose one size up for a loose fit."]);
+  });
+
   it("leaves plain text descriptions as paragraphs", () => {
     expect(f("Soft cotton rope toy.\nGood for chewing and tug games.")).toEqual({ paragraphs: ["Soft cotton rope toy.", "Good for chewing and tug games."], specs: [] });
   });

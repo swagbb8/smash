@@ -67,6 +67,7 @@ export function formatDescription(raw: string, opts: { title?: string; maxSpecs?
     const spec = splitSpec(line);
     if (spec) { addSpec(spec[0], spec[1]); continue; }
     if (SELLER_ONLY.test(line.replace(/[:：]\s*$/, ""))) continue; // a bare heading such as "Specification"
+    if (/[:：]$/.test(line) && line.length <= 40) continue; // an empty heading such as "Size:" or "Packing list:"
     if (paragraphs.length < maxParagraphs && !paragraphs.includes(line)) paragraphs.push(line);
   }
   return { paragraphs: paragraphs.slice(0, maxParagraphs).map((p) => p.slice(0, 600)), specs };
