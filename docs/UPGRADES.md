@@ -7,10 +7,10 @@ Ground rules for every run: preview only (never remove the password or go public
 new paid services, SMASH Drink Lab stays deferred, foods/drinks/supplements stay held until labels are reviewed.
 
 ## Hosting credits (read before deploying)
-- Netlify Free = 300 credits a month; every production deploy costs 15 (so 20 a month). Draft deploys (`netlify deploy --build`, no `--prod`) cost 0.
-- 2026-12-09: the month's 20 production deploys are used up. Netlify refuses new production deploys until the cycle resets on 2026-12-27, unless Ash upgrades (his decision, it costs money). Do not try to publish a draft to get around it.
-- Until then: build and check with draft deploys and share the draft link. After the reset: batch the day's work into one production deploy at most.
-- If the team goes over on traffic too, Netlify pauses the whole site on the Free plan. A live store needs a paid plan or another host; raise this with Ash before launch.
+- Netlify Free = 300 credits a month; every production deploy costs 15 (so 20 a month). Preview and branch deploys cost 0.
+- Deploy the private preview as a free branch deploy: `npx netlify deploy --build --alias preview` (with the .env files moved aside). Ash's link stays https://preview--smash-preview-m109.netlify.app, behind the same password. Do not use --prod.
+- Never publish a preview to production to get around the limit. The real launch goes on a host that allows a live store for free (plan: Google Cloud Run free tier), set up with Ash.
+- On the Free plan Netlify pauses every site on the team once credits run out, so keep preview traffic light.
 
 ## Done
 - 2026-12-09: Product page: swipe gallery (8 photos), option chips, sticky phone buy bar, Added-to-cart toast, delivery estimate from the supplier's quoted time (+3 handling days), real free-shipping threshold and return window, Goes with this from kits, restyled reviews. Netlify badge turned off (it covered the buy bar).
