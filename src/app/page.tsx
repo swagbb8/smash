@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { sellableProductWhere } from "@/lib/storefront/visibility";
 import { brand } from "@/config/brand";
 import { STOREFRONT_CATEGORIES } from "@/config/categories";
 import { readRecentSlugs } from "@/lib/storefront/recent-server";
@@ -27,36 +28,26 @@ function SectionHead({ id, title, href, linkText }: { id: string; title: string;
   );
 }
 
-// Where each photo sits in the hero pile: position and size as % of the pile, tilt in degrees. The middle one is in front.
-const PILE = [
-  { left: 2, top: 6, w: 44, tilt: -7, z: 1 },
-  { left: 50, top: 0, w: 42, tilt: 6, z: 2 },
-  { left: 25, top: 36, w: 48, tilt: -2, z: 5 },
-  { left: 0, top: 60, w: 36, tilt: 8, z: 3 },
-  { left: 63, top: 54, w: 35, tilt: -9, z: 4 },
-];
-
-function PhotoPile({ items }: { items: CardProduct[] }) {
+/**
+ * Hero preview of Smash or Pass: three real product cards stacked like the deck. Once, after the page loads, the top
+ * card tips right, gets the SMASH stamp and flies off, and the next card rises. The whole stack opens the deck.
+ */
+function DeckTeaser({ items }: { items: CardProduct[] }) {
+  const cards = items.slice(0, 3);
   return (
-    <div className="relative mx-auto aspect-[1/0.98] w-full max-w-[22rem] md:max-w-[30rem]">
-      {items.slice(0, PILE.length).map((p, i) => {
-        const s = PILE[i];
-        return (
-          <Link
-            key={p.slug}
-            href={`/product/${p.slug}`}
-            aria-label={`${p.title}, ${money(p.priceCents)}`}
-            className="pile-photo absolute rounded-[22px] bg-white p-2 shadow-[0_18px_40px_-12px_rgba(21,19,61,0.55)] hover:z-10"
-            style={{ left: `${s.left}%`, top: `${s.top}%`, width: `${s.w}%`, zIndex: s.z, ["--tilt" as string]: `${s.tilt}deg`, ["--delay" as string]: `${120 + i * 90}ms` }}
-          >
-            <span className="block aspect-square overflow-hidden rounded-2xl bg-white">
-              <ProductImage src={p.image} alt="" loading="eager" />
-            </span>
-            <span className="absolute -bottom-2 left-3 rounded-full bg-volt px-2.5 py-1 text-sm font-extrabold text-ink shadow-sm">{money(p.priceCents)}</span>
-          </Link>
-        );
-      })}
-    </div>
+    <Link href="/smash" aria-label="Start Smash or pass" className="teaser group relative mx-auto block aspect-[4/5] w-full max-w-[19rem] md:max-w-[23rem]">
+      {cards.map((p, i) => (
+        <span key={p.slug} className={`teaser-card absolute inset-0 overflow-hidden rounded-[26px] bg-white shadow-[0_24px_50px_-20px_rgba(21,19,61,0.7)] teaser-${i}`} style={{ zIndex: 3 - i }}>
+          <span className="absolute inset-0 bg-paper"><ProductImage src={p.image} alt="" loading="eager" className="mix-blend-multiply" /></span>
+          <span className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-ink via-ink/75 to-transparent px-4 pb-4 pt-16 text-left">
+            <span className="line-clamp-1 block text-sm font-bold text-white">{p.title}</span>
+            <span className="block text-xl font-black text-white">{money(p.priceCents)}</span>
+          </span>
+          {i === 0 ? <span aria-hidden="true" className="teaser-stamp absolute left-4 top-5 rounded-xl bg-volt px-3 py-1 text-[1.6rem] font-black text-ink" style={{ fontStretch: "125%" }}>SMASH</span> : null}
+        </span>
+      ))}
+      <span className="absolute -bottom-4 left-1/2 z-10 -translate-x-1/2 whitespace-nowrap rounded-full bg-ink px-4 py-2 text-sm font-extrabold text-white shadow-lg transition group-hover:bg-volt group-hover:text-ink">Tap to start swiping</span>
+    </Link>
   );
 }
 
@@ -138,6 +129,7 @@ export default async function HomePage({ searchParams }: { searchParams: Promise
   });
   const total = departments.reduce((n, d) => n + d.cover.count, 0);
   const pile = showcase.filter((p) => p.image);
+  const newToday = await db.product.count({ where: { ...sellableProductWhere(), createdAt: { gte: new Date(Date.now() - 86_400_000) } } }).catch(() => 0);
   const freeOver = pricing && pricing.freeShippingThresholdCents > 0 ? pricing.freeShippingThresholdCents : null;
   const catalogLine = total > 0
     ? `${total.toLocaleString("en-US")} products across ${departments.length} departments${freeOver ? `, with free US shipping on orders over ${roundMoney(freeOver)}` : ""}.`
@@ -149,7 +141,12 @@ export default async function HomePage({ searchParams }: { searchParams: Promise
         <div className={`grid items-center gap-8 px-6 pb-9 pt-9 sm:px-10 md:py-14 lg:px-14 ${pile.length >= 3 ? "md:grid-cols-[1.05fr_1fr]" : ""}`}>
           <div>
             <h1 className="type-wide max-w-[12ch] text-[clamp(2.4rem,8vw,5rem)]">{brand.tagline}</h1>
-            <p className="mt-5 max-w-md text-base leading-relaxed text-white/85 sm:text-lg">{catalogLine}</p>
+            {newToday >= 10 ? (
+              <p className="mt-5 inline-flex items-center gap-2 rounded-full bg-white/12 px-3 py-1.5 text-sm font-bold text-white">
+                <span aria-hidden="true" className="h-2 w-2 rounded-full bg-volt" />{newToday.toLocaleString("en-US")} new in the last 24 hours
+              </p>
+            ) : null}
+            <p className="mt-4 max-w-md text-base leading-relaxed text-white/85 sm:text-lg">{catalogLine}</p>
             <div className="mt-7 flex flex-wrap gap-3">
               <Link href="/smash" className="inline-flex min-h-12 items-center gap-2 rounded-full bg-volt px-7 font-extrabold text-ink transition hover:brightness-105 active:scale-95">
                 <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M13 2 4.5 13.5H11L10 22l8.5-11.5H12L13 2Z" fill="currentColor" /></svg>
@@ -160,7 +157,7 @@ export default async function HomePage({ searchParams }: { searchParams: Promise
               </Link>
             </div>
           </div>
-          {pile.length >= 3 ? <PhotoPile items={pile} /> : null}
+          {pile.length >= 3 ? <DeckTeaser items={pile} /> : null}
         </div>
       </section>
 
