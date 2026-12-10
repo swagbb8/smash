@@ -418,7 +418,7 @@ async function upsertDetail(
     // A product is publishable if any of its listings is published.
     const anyPublished = await tx.supplierListing.count({ where: { productId: product.id, status: "PUBLISHED" } });
     await tx.product.update({ where: { id: product.id }, data: { published: anyPublished > 0 } });
-  });
+  }, { timeout: 60_000, maxWait: 15_000 }); // products with dozens of options need more than the 5 s default over a remote database
 
   // Compliance gate: decides sellability from the stored product. A held or blocked product is never sellable.
   const gate = await refreshProductCompliance(db, product!.id, { supplierRestricted: d.restricted, supplierRecalled: d.recalled });

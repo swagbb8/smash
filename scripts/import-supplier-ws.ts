@@ -37,6 +37,8 @@ async function main() {
   }
   const pub = await db.product.count({ where: { published: true, listings: { some: { supplier: { code: "cj" } } } } });
   console.log(JSON.stringify({ scanned: r.scanned, published: r.published, excluded: r.excluded, held: r.held, errors: r.errors.length, firstError: r.errors[0]?.message?.slice(0, 160), cjPublishedTotal: pub }));
+  const kinds = [...new Set(r.errors.map((e) => e.message.replace(/\s+/g, " ").slice(-260)))].slice(0, 4);
+  if (kinds.length) console.log(JSON.stringify({ errorKinds: kinds }));
   await db.$disconnect();
 }
 void main().catch((e) => { console.error("failed:", (e as Error).message.slice(0, 300)); process.exit(1); });
