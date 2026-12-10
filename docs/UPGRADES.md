@@ -9,6 +9,7 @@ new paid services, SMASH Drink Lab stays deferred, foods/drinks/supplements stay
 ## CJ API points (read before importing)
 - Every CJ account gets 50,000 points a day (reset 00:00 UTC = 6 pm Chicago), refilled at about 35 a minute. listV2 costs 50 a page; product, stock and freight lookups cost 10 each. So about 1,500 to 2,500 new products a day on the free account. Orders add points ($1 = 100 points).
 - CJ suspends API access after 30 days with no orders; reactivate on the CJ API page (no ticket).
+- The store's own cap: 5,000 new products per Chicago day (Admin, Automation). It resets at midnight.
 - Imports skip products checked in the last 3 days and stop at 850 MB of database (Neon Free caps at 1 GB and suspends the database when it is full).
 
 ## Hosting credits (read before deploying)
@@ -18,6 +19,7 @@ new paid services, SMASH Drink Lab stays deferred, foods/drinks/supplements stay
 - On the Free plan Netlify pauses every site on the team once credits run out, so keep preview traffic light.
 
 ## Done
+- 2026-12-09 evening: catalogue sweep across CJ categories: about 660 to 4,250 live products, 10 kits live. Fixed: products with many options failing to save (transaction time limit).
 - 2026-12-09: Inventory: CJ import now searches every warehouse and reads China stock (getInventoryByPid); all 574 CJ categories in a nightly rotation (one page deeper per night); skip recently checked products; stop at 850 MB. Theme decks (Under $25, Deals when real, departments). Live search suggestions.
 - 2026-12-09: Smash or Pass swipe deck (/smash: drag right save, left pass, up cart, undo, learns from smashes), phone app shell (one-row header, bottom tab bar with the deck in the middle), new shop filters (one-tap chips, bottom sheet with sort/price/department and a live result count), photo morph from card to product page, press feel on cards.
 - 2026-12-09: Product page: swipe gallery (8 photos), option chips, sticky phone buy bar, Added-to-cart toast, delivery estimate from the supplier's quoted time (+3 handling days), real free-shipping threshold and return window, Goes with this from kits, restyled reviews. Netlify badge turned off (it covered the buy bar).
