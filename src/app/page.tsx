@@ -132,6 +132,9 @@ export default async function HomePage({ searchParams }: { searchParams: Promise
   });
   const total = departments.reduce((n, d) => n + d.cover.count, 0);
   const pile = showcase.filter((p) => p.image);
+  // The gift guide banner shows from mid-November to Christmas Eve (Chicago time).
+  const chicago = new Date(new Date().toLocaleString("en-US", { timeZone: "America/Chicago" }));
+  const giftSeason = (chicago.getMonth() === 10 && chicago.getDate() >= 15) || (chicago.getMonth() === 11 && chicago.getDate() <= 24);
   const newToday = await db.product.count({ where: { ...sellableProductWhere(), createdAt: { gte: new Date(Date.now() - 86_400_000) } } }).catch(() => 0);
   const freeOver = pricing && pricing.freeShippingThresholdCents > 0 ? pricing.freeShippingThresholdCents : null;
   const catalogLine = total > 0
@@ -169,6 +172,16 @@ export default async function HomePage({ searchParams }: { searchParams: Promise
           <h2 id="departments-heading" className="sr-only">Departments</h2>
           <DepartmentStrip departments={departments} />
         </section>
+      ) : null}
+
+      {giftSeason ? (
+        <Link href="/gifts" className="group flex items-center justify-between gap-4 rounded-[28px] bg-volt px-6 py-5 text-ink transition active:scale-[.99]">
+          <span>
+            <span className="type-wide block text-[1.5rem] leading-none sm:text-[1.9rem]">The gift guide</span>
+            <span className="mt-1.5 block text-sm text-ink/75">Stocking stuffers, gamers, pet people and more.</span>
+          </span>
+          <span aria-hidden="true" className="flex h-14 w-14 shrink-0 items-center justify-center rounded-full bg-ink text-2xl text-volt transition group-hover:scale-110">🎁</span>
+        </Link>
       ) : null}
 
       <Link href="/spin" className="on-dark group flex items-center justify-between gap-4 rounded-[28px] bg-ink px-6 py-5 text-white hover:bg-cobalt">

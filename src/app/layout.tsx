@@ -118,6 +118,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
               <li className="shrink-0"><Link href="/shop" className="inline-flex min-h-10 items-center whitespace-nowrap rounded-full bg-ink px-4 text-sm font-semibold text-white">All</Link></li>
               <li className="shrink-0"><Link href="/smash" className="inline-flex min-h-10 items-center whitespace-nowrap rounded-full bg-volt px-4 text-sm font-bold text-ink">Smash or pass</Link></li>
               <li className="shrink-0"><Link href="/kits" className="inline-flex min-h-10 items-center whitespace-nowrap rounded-full bg-cobalt px-4 text-sm font-bold text-white">Kits</Link></li>
+              <li className="shrink-0"><Link href="/gifts" className="inline-flex min-h-10 items-center whitespace-nowrap rounded-full border border-ink px-4 text-sm font-bold text-ink">Gift guide</Link></li>
               <li className="shrink-0"><Link href="/spin" className="inline-flex min-h-10 items-center whitespace-nowrap rounded-full border border-ink px-4 text-sm font-bold text-ink">Daily spin</Link></li>
               {navDepartments.map((c) => (
                 <li key={c.slug} className="shrink-0">

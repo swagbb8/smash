@@ -19,6 +19,7 @@ new paid services, SMASH Drink Lab stays deferred, foods/drinks/supplements stay
 - On the Free plan Netlify pauses every site on the team once credits run out, so keep preview traffic light.
 
 ## Done
+- 2026-12-10: Home hero is a live Smash or Pass preview (plays when on screen) with an honest new-in-24h count; gift guide at /gifts (live shelves, honest shipping note, seasonal home banner).
 - 2026-12-10: Share my smashes (Saved page button, phone share sheet, /picks/<code> page with Swipe your own).
 - 2026-12-09 evening: catalogue sweep across CJ categories: about 660 to 4,250 live products, 10 kits live. Fixed: products with many options failing to save (transaction time limit).
 - 2026-12-09: Inventory: CJ import now searches every warehouse and reads China stock (getInventoryByPid); all 574 CJ categories in a nightly rotation (one page deeper per night); skip recently checked products; stop at 850 MB. Theme decks (Under $25, Deals when real, departments). Live search suggestions.
@@ -35,7 +36,6 @@ new paid services, SMASH Drink Lab stays deferred, foods/drinks/supplements stay
 ## Next
 - [ ] Deck modes: Under $25 deck, one deck per department, Kits deck; pick from chips above the deck
 - [ ] Instant search suggestions in the header search (top matches with photos as you type)
-- [ ] Home page rebuild around the deck: live deck preview in the hero instead of the photo pile
 - [ ] More CJ category sweeps (pages 2-5 of each kit category in /tmp/cjcat-kw.txt style lists) so every kit fills; rebuild kits
 - [ ] Needs Ash's OK first (they change prices): kit bundle savings, buy-2-save offers. Real discounts only, each one kept above the minimum profit. (Daily spin approved and done.)
 - [ ] Instant search suggestions while typing (top matches with photos)
