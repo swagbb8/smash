@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cleanProductTitle as c } from "../catalog/title";
+import { cleanProductTitle, cleanProductTitle as c, isUselessTitle } from "../catalog/title";
 
 describe("cleanProductTitle", () => {
   it("strips marketplace notes meant for other sellers", () => {
@@ -27,5 +27,21 @@ describe("cleanProductTitle", () => {
 
   it("leaves normal titles alone", () => {
     for (const t of ["1080P HD Webcam", "Pet Toy Cotton Rope Ball", "Women's Slim-fit Pullover, Knitted Sweater", "Shaker Bottle 700ml"]) expect(c(t)).toBe(t);
+  });
+});
+
+describe("wholesale filler and thin titles", () => {
+  it("strips marketplace filler", () => {
+    expect(cleanProductTitle("Cross-border TEMU Amazon Hot 12-color Blusher Plate Matte Shimmer")).toBe("12-color Blusher Plate Matte Shimmer");
+    expect(cleanProductTitle("KP-224 Best-selling Wireless Bluetooth Ear-clip Headphones")).toBe("KP-224 Wireless Bluetooth Ear-clip Headphones");
+    expect(cleanProductTitle("Manufacturers wholesale and customize new type of double shoulder bag")).toBe("double shoulder bag");
+    expect(cleanProductTitle("New European And American Style Pocket Leggings")).toBe("Pocket Leggings");
+    expect(cleanProductTitle("Recommend 12 Makeup Brush Sets")).toBe("12 Makeup Brush Sets");
+    expect(cleanProductTitle("Amazon Parrot Plush")).toBe("Amazon Parrot Plush");
+  });
+  it("flags titles with no real words", () => {
+    expect(isUselessTitle("12")).toBe(true);
+    expect(isUselessTitle("A-1")).toBe(true);
+    expect(isUselessTitle("Makeup brush set")).toBe(false);
   });
 });

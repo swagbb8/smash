@@ -2,7 +2,7 @@ import type { Prisma, PrismaClient } from "@prisma/client";
 import type { SupplierAdapter, SupplierProductDetail } from "../supplier/types";
 import { estimateNetProfitCents, guardedRetailCents } from "../commerce/pricing";
 import { dedupeKey, evaluateEligibility } from "../commerce/catalog-rules";
-import { cleanProductTitle } from "../catalog/title";
+import { cleanProductTitle, isUselessTitle } from "../catalog/title";
 import { getPricingPolicy, type PricingPolicy } from "../commerce/policy";
 import { resolveSupplierCategory } from "../catalog/category-mapping";
 import { attributesFromSupplier, normaliseBrandKey } from "../compliance/attributes";
@@ -255,6 +255,12 @@ async function upsertDetail(
     report.errors.push({ externalId: typeof d?.externalId === "string" ? d.externalId : undefined, message: `malformed supplier data: ${malformed}` });
     return;
   }
+  // A title with no real words ("12") tells a shopper nothing; skip it rather than list it.
+  if (isUselessTitle(cleanProductTitle(d.title))) {
+    report.excluded++;
+    return;
+  }
+
   const inStock = d.variants.filter((v) => v.stock > 0);
   const cheapest = [...(inStock.length ? inStock : d.variants)].sort((a, b) => a.costCents - b.costCents)[0];
   if (!cheapest) {

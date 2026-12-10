@@ -11,6 +11,17 @@ const NOISE: RegExp[] = [
   /\b(?:walmart|amazon)\s+banned\b/gi,
   /\b(?:not|no)\s+(?:shipped|shipping|shipments?)\s+on\s+weekends?\b/gi,
   /\bnot available for weekend shipments?\b/gi,
+  // Wholesale-listing filler aimed at other sellers.
+  /\bcross-?border\b/gi,
+  /\b(?:temu|aliexpress|shein|tiktok)\b/gi,
+  /\bamazon(?=\s+(?:hot|best|explosive|popular|new)\b)/gi,
+  /\b(?:hot|best|explosive|popular)[-\s](?:selling|sellers?|sale|sales|models?|items?)\b/gi,
+  /\b(?:hot|explosive)(?=\s+\d)/gi,
+  /\bnew european and american style\b/gi,
+  /\beuropean and american(?: style)?\b/gi,
+  /\bmanufacturers?\s+wholesale(?:\s+and\s+customi[sz]e)?(?:\s+(?:a\s+)?new\s+type\s+of)?\b/gi,
+  /\bfactory\s+(?:direct(?:\s+sales?)?|wholesale)\b/gi,
+  /^\s*recommend(?:ed)?\s+/gi,
 ];
 
 export function cleanProductTitle(raw: string): string {
@@ -28,4 +39,10 @@ export function cleanProductTitle(raw: string): string {
     .trim();
   // Never return less than the original meaning: if cleaning left almost nothing, keep the original.
   return t.length >= 3 ? t : raw.trim();
+}
+
+/** True when a title is too thin to tell a shopper what the product is ("12", "New", "A"). */
+export function isUselessTitle(title: string): boolean {
+  const words = title.match(/[A-Za-z]{3,}/g) ?? [];
+  return title.trim().length < 6 || words.length === 0;
 }

@@ -19,6 +19,7 @@ new paid services, SMASH Drink Lab stays deferred, foods/drinks/supplements stay
 - On the Free plan Netlify pauses every site on the team once credits run out, so keep preview traffic light.
 
 ## Done
+- 2026-12-10: Children's products (title or supplier category) are held under a CPSIA rule until the owner has a Children's Product Certificate (111 held). Title clean-up for wholesale filler; title-less products skipped and hidden.
 - 2026-12-10: Home hero is a live Smash or Pass preview (plays when on screen) with an honest new-in-24h count; gift guide at /gifts (live shelves, honest shipping note, seasonal home banner).
 - 2026-12-10: Share my smashes (Saved page button, phone share sheet, /picks/<code> page with Swipe your own).
 - 2026-12-09 evening: catalogue sweep across CJ categories: about 660 to 4,250 live products, 10 kits live. Fixed: products with many options failing to save (transaction time limit).

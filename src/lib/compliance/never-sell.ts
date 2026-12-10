@@ -13,6 +13,8 @@ export interface NeverSellRule {
   terms: RegExp[];
   /** Taxonomy or supplier category words that trigger the rule on their own. */
   categoryTerms?: RegExp[];
+  /** Match terms against the title only (descriptions often carry warnings like "keep away from children"). */
+  titleOnly?: boolean;
 }
 
 const w = (s: string) => new RegExp(`(?<![a-z0-9])(?:${s})(?![a-z0-9])`, "i");
@@ -48,6 +50,11 @@ export const NEVER_SELL_RULES: NeverSellRule[] = [
     terms: [w("knife|knives|dagger|machete|sword|katana|axe|hatchet|razor\\s+blade")] },
   { id: "hazmat", label: "Hazardous materials (batteries, pesticide, fireworks)", severity: "REVIEW",
     terms: [w("pesticides?|herbicides?|fireworks?|explosives?|flammable|lithium\\s+batter(?:y|ies)|li-?ion\\s+batter(?:y|ies)|propane|butane\\s+refill|mercury|asbestos|laser\\s+pointer\\s+(?:class\\s+)?(?:3b|4)|class\\s+4\\s+laser")] },
+  // Products made for children 12 and under need a Children's Product Certificate and third-party lab testing under
+  // CPSIA (children's sleepwear also has its own flammability rules). Held until the owner has that paperwork.
+  { id: "childrens-product", label: "Children's product (needs a Children's Product Certificate under CPSIA)", severity: "REVIEW", titleOnly: true,
+    terms: [w("kids?|kid's|children'?s?|childrens|child|toddlers?|infants?|newborns?|bab(?:y|ies)(?!\\s*(?:blue|pink|breath|hair|oil|powder\\s+scent))|little\\s+(?:girls?|boys?)|girls'|boys'|for\\s+(?:girls|boys)|nursery|cribs?|pacifiers?|teethers?|strollers?|onesies?|baby\\s*shower")],
+    categoryTerms: [w("kids|children|baby|babies|toddlers?|infants?|mother\\s*(?:&|and)\\s*kids|maternity\\s*(?:&|and)\\s*baby")] },
   { id: "medical-device", label: "Medical devices and health claims", severity: "REVIEW",
     terms: [w("medical\\s+devices?|blood\\s+pressure\\s+monitor|glucose\\s+(?:meter|monitor)|pulse\\s+oximeter|hearing\\s+aids?|contact\\s+lenses|cosmetic\\s+lenses|colou?red\\s+contacts|syringes?|needles?\\s+for\\s+injection|surgical|diagnostic\\s+test|covid\\s+test|pregnancy\\s+test")] },
 ];
@@ -81,7 +88,8 @@ export function evaluateNeverSell(i: NeverSellInput): NeverSellMatch[] {
       continue;
     }
     let matched: string | null = null;
-    for (const re of r.terms) { const m = re.exec(text); if (m) { matched = m[0]; break; } }
+    const hay = r.titleOnly ? i.title : text;
+    for (const re of r.terms) { const m = re.exec(hay); if (m) { matched = m[0]; break; } }
     if (!matched) for (const re of r.categoryTerms ?? []) { const m = re.exec(catText); if (m) { matched = `category: ${m[0]}`; break; } }
     if (matched) out.push({ ruleId: r.id, label: r.label, severity: r.severity, matched: matched.slice(0, 60) });
   }

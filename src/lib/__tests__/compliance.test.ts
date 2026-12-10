@@ -397,3 +397,17 @@ describe("fulfilment guard", () => {
     expect(await db.supplierOrder.count()).toBe(0);
   });
 });
+
+describe("children's products", () => {
+  const ids = (input: Parameters<typeof evaluateNeverSell>[0]) => evaluateNeverSell(input).map((m) => m.ruleId);
+  it("holds items made for kids, from the title or the supplier category", () => {
+    expect(ids({ title: "Home Wear Short-sleeved Cotton Pajamas For Little Girls" })).toContain("childrens-product");
+    expect(ids({ title: "Toddler Learning Tower" })).toContain("childrens-product");
+    expect(ids({ title: "Plush Bunny", supplierCategory: "Mother & Kids > Baby Toys" })).toContain("childrens-product");
+  });
+  it("leaves pet items, colours and warnings alone", () => {
+    expect(ids({ title: "Cat Interactive Scratching Toy Massage Brush" })).not.toContain("childrens-product");
+    expect(ids({ title: "Baby Blue Ceramic Mug" })).not.toContain("childrens-product");
+    expect(ids({ title: "Rechargeable Night Light", description: "Keep out of reach of children." })).not.toContain("childrens-product");
+  });
+});
