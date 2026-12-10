@@ -1214,3 +1214,14 @@ model KitItem {
   @@unique([kitId, productId])
   @@index([productId])
 }
+
+/// A shared snapshot of someone's smashes (saved items). Holds product slugs only, nothing personal.
+model PickList {
+  id        String   @id @default(cuid())
+  code      String   @unique
+  slugs     String[]
+  visitorId String
+  createdAt DateTime @default(now())
+
+  @@index([visitorId, createdAt])
+}
