@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { db } from "@/lib/db";
 import { commandCenter, LINKS } from "@/lib/admin/command-center";
-import { masterPauseAction, supplierPaymentsAction, testAllAction } from "./actions";
+import { manualDistributionAction, masterPauseAction, payoutSettingsAction, supplierPaymentsAction, testAllAction, walletTopUpAction } from "./actions";
 
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "Command center", robots: { index: false } };
@@ -67,10 +67,10 @@ export default async function CommandPage({ searchParams }: { searchParams: Prom
         <Tile label="CJ wallet" value={c.cjWalletCents === null ? "Not read yet" : $(c.cjWalletCents)} sub={`checked ${ago(c.cjWalletCheckedAt)}`} tone={c.cjWalletCents !== null && c.cjWalletCents < c.reserveCents + c.owed.cents ? "warn" : "plain"} />
         <Tile label="Last 30 days" value={$(c.last30.profitCents)} sub={`estimated profit on ${$(c.last30.revenueCents)} sales`} />
         <Tile label="Payments" value={c.stripeMode === "none" ? "Not set" : c.liveCheckout ? "Live" : `Stripe ${c.stripeMode}`} sub={c.liveCheckout ? "taking real money" : "no real charges"} />
-        <Tile label="Stripe settled" value={c.stripe ? $(c.stripe.availableCents) : "—"} sub={c.stripe ? `${$(c.stripe.pendingCents)} still settling` : "connect Stripe to see this"} />
-        <Tile label="Safe to take out" value={c.safeToTakeCents === null ? "—" : $(c.safeToTakeCents)} sub={`after holding back ${$(c.holdBackCents)} for refunds and supplier bills`} tone={c.safeToTakeCents ? "good" : "plain"} />
         <Tile label="Database" value={`${dbPct}% full`} sub={`${Math.round(c.dbBytes / 1048576)} MB of 1 GB free plan`} tone={dbPct > 75 ? "warn" : "plain"} />
       </section>
+
+      <MoneySection m={c.money} />
 
       <section aria-labelledby="buttons" className="space-y-2">
         <h2 id="buttons" className="text-sm font-extrabold text-neutral-700">Buttons</h2>
@@ -110,5 +110,85 @@ export default async function CommandPage({ searchParams }: { searchParams: Prom
         <p className="mt-2 text-xs text-neutral-500">Scheduled jobs run on the production host. Preview deploys don&apos;t run them.</p>
       </section>
     </div>
+  );
+}
+
+type Money = Awaited<ReturnType<typeof commandCenter>>["money"];
+const field = "mt-1 block h-11 w-full rounded-xl border px-3";
+
+function MoneySection({ m }: { m: Money }) {
+  const e = m.earnings;
+  const rows: [string, string][] = [
+    ["Sales, last 30 days", $(e.revenue30dCents)],
+    ["Estimated profit, 30 days", $(e.estimatedProfit30dCents)],
+    ["Profit from the books", $(e.reconciledProfitCents)],
+    ["Stripe settled", e.stripeAvailableCents === null ? "—" : $(e.stripeAvailableCents)],
+    ["Stripe still settling", e.stripePendingCents === null ? "—" : $(e.stripePendingCents)],
+    ["Supplier wallets", e.wallets.length ? e.wallets.map((w) => `${w.code.toUpperCase()} ${w.walletCents === null ? "unknown" : $(w.walletCents)}`).join(", ") : "—"],
+    ["Money the business keeps", $(e.requiredCapitalCents)],
+    ["Owed (bills, tax, disputes)", $(e.liabilitiesCents)],
+    ["Already paid to you", $(e.distributedCents)],
+  ];
+  const p = m.preview;
+  const s = m.settings;
+  return (
+    <section id="money" aria-labelledby="money-h" className="space-y-4 rounded-2xl border p-4">
+      <div className="flex items-baseline justify-between gap-3">
+        <h2 id="money-h" className="font-extrabold">Money</h2>
+        <span className="text-xs font-semibold text-neutral-600">{m.mode === "LIVE" ? "Real money" : "Test mode"}</span>
+      </div>
+      <div className={`rounded-2xl p-4 ${e.verified && e.eligibleCents > 0 ? "bg-emerald-50" : "bg-neutral-50"}`}>
+        <p className="text-xs font-semibold text-neutral-600">You can take out</p>
+        <p className="mt-1 text-3xl font-extrabold tabular-nums">{e.verified ? $(e.eligibleCents) : "Not verified"}</p>
+        <p className="mt-1 text-xs text-neutral-600">{e.verified ? `${s.distributePct}% of what is left after holding back ${$(e.holds.reduce((n, h) => n + h.cents, 0))}` : e.reasons.join(". ")}</p>
+      </div>
+      <dl className="grid grid-cols-2 gap-x-4 gap-y-2 text-sm">
+        {rows.map(([k, v]) => <div key={k}><dt className="text-xs text-neutral-600">{k}</dt><dd className="font-bold tabular-nums">{v}</dd></div>)}
+      </dl>
+      <details className="text-sm">
+        <summary className="cursor-pointer font-semibold">What is held back</summary>
+        <ul className="mt-2 space-y-1">{e.holds.map((h) => <li key={h.label} className="flex justify-between gap-3"><span>{h.label}</span><span className="tabular-nums">{$(h.cents)}</span></li>)}</ul>
+        <p className="mt-2 text-xs text-neutral-500">Checkout holds: {m.checkoutHolds.count} ({$(m.checkoutHolds.cents)}). Books {m.sync?.syncedAt ? `synced ${ago(m.sync.syncedAt)}` : "not synced yet"}{m.sync?.reconciledAt ? `; Stripe difference ${$(m.sync.diffAvailableCents ?? 0)} settled, ${$(m.sync.diffPendingCents ?? 0)} settling` : ""}{m.sync?.unmatched ? `; ${m.sync.unmatched} to review` : ""}.</p>
+      </details>
+
+      <div className="rounded-2xl bg-neutral-50 p-4 text-sm">
+        <p className="font-extrabold">Next payout: {p.blockers.length ? "none yet" : `${$(p.amountCents)} to the bank on your Stripe account`}</p>
+        {p.blockers.length ? <p className="mt-1 text-neutral-700">{p.blockers[0]}</p> : null}
+        {p.via === "manual" && e.verified && e.eligibleCents > 0 ? (
+          <form action={manualDistributionAction} className="mt-3 space-y-2">
+            <label className="block font-semibold">Amount you moved ($)<input name="amount" inputMode="decimal" defaultValue={(e.eligibleCents / 100).toFixed(2)} className={field} /></label>
+            <label className="flex items-center gap-2"><input type="checkbox" name="confirm" className="size-5" /> The money has actually arrived in my account</label>
+            <button className="min-h-11 rounded-full bg-neutral-900 px-5 font-extrabold text-white">I moved it</button>
+          </form>
+        ) : null}
+        {m.payouts.length ? <ul className="mt-3 space-y-1 text-xs text-neutral-600">{m.payouts.map((x) => <li key={x.id}>{x.createdAt.toLocaleDateString("en-US")}: {$(x.amountCents)} {x.kind === "MANUAL_DISTRIBUTION" ? "moved by you" : "Stripe payout"}, {x.status.toLowerCase().replace("_", " ")}</li>)}</ul> : null}
+      </div>
+
+      <details className="text-sm">
+        <summary className="cursor-pointer font-semibold">Payout settings {s.enabled ? "(automatic payouts on)" : "(automatic payouts off)"}</summary>
+        <form action={payoutSettingsAction} className="mt-3 grid grid-cols-2 gap-3">
+          <label className="font-semibold">How often<select name="frequency" defaultValue={s.frequency} className={field}><option value="DAILY">Daily</option><option value="WEEKLY">Weekly</option><option value="MONTHLY">Monthly</option></select></label>
+          <label className="font-semibold">Your share (%)<input name="pct" type="number" min="0" max="100" defaultValue={s.distributePct} className={field} /></label>
+          <label className="font-semibold">Smallest payout ($)<input name="min" inputMode="decimal" defaultValue={(s.minPayoutCents / 100).toFixed(2)} className={field} /></label>
+          <label className="font-semibold">Largest payout ($)<input name="max" inputMode="decimal" defaultValue={(s.maxPayoutCents / 100).toFixed(2)} className={field} /></label>
+          <label className="font-semibold">Always keep ($)<input name="keep" inputMode="decimal" defaultValue={(s.minRetainedCents / 100).toFixed(2)} className={field} /></label>
+          <label className="font-semibold">Monthly running costs ($)<input name="running" inputMode="decimal" defaultValue={(s.monthlyOperatingCents / 100).toFixed(2)} className={field} /></label>
+          <label className="col-span-2 flex items-center gap-2 font-semibold"><input type="checkbox" name="enabled" defaultChecked={s.enabled} className="size-5" /> Pay me automatically</label>
+          {!s.authorizedAt ? <label className="col-span-2 font-semibold">To turn it on, type AUTHORIZE<input name="confirm" autoComplete="off" className={field} /></label> : null}
+          <label className="col-span-2 font-semibold">Admin password<input name="password" type="password" autoComplete="current-password" className={field} /></label>
+          <button className="col-span-2 min-h-11 rounded-full bg-neutral-900 px-5 font-extrabold text-white">Save payout settings</button>
+          <p className="col-span-2 text-xs text-neutral-500">Payouts go only to the bank already verified on your Stripe account. SMASH never changes bank details. Automatic payouts need Stripe&apos;s payout schedule set to manual{m.payoutSchedule ? ` (now: ${m.payoutSchedule})` : ""}.</p>
+        </form>
+      </details>
+
+      <details className="text-sm">
+        <summary className="cursor-pointer font-semibold">Record a CJ wallet top-up</summary>
+        <form action={walletTopUpAction} className="mt-3 grid grid-cols-2 gap-3">
+          <label className="font-semibold">Amount ($)<input name="amount" inputMode="decimal" className={field} /></label>
+          <label className="font-semibold">Paid from<select name="from" className={field}><option value="bank">Business bank</option><option value="owner">My own money</option></select></label>
+          <button className="col-span-2 min-h-11 rounded-full bg-neutral-100 px-5 font-extrabold">Record top-up</button>
+        </form>
+      </details>
+    </section>
   );
 }

@@ -6,6 +6,7 @@ import { syncSupplierInventory } from "./sync";
 import { repriceCatalog } from "./reprice";
 import { submitOrderToSuppliers, retryDueSupplierOrders, syncTracking } from "./fulfillment";
 import { payDueSupplierOrders, refreshSupplierWallets } from "./supplier-payments";
+import { runFinanceSweep } from "../finance/sweep";
 import { retryStripeEvents } from "../payments/stripe-events";
 import { runRecallCheck } from "../compliance/recalls/job";
 import { rebuildKits } from "../kits/builder";
@@ -104,6 +105,8 @@ export async function runJob(job: JobName, opts: { discoverBudgetMs?: number; sy
       suppliers: await isolate("suppliers", retryDueSupplierOrders(db, adapters, controls)),
       returns: await isolate("returns", runReturnsSweep(db, adapters)),
       payments: await isolate("supplier-payments", payDueSupplierOrders(db, adapters)),
+      // Checkout holds, Stripe ledger sync, owner payouts (each guarded; nothing pays out unless authorized).
+      finance: await isolate("finance", runFinanceSweep(db, controls)),
     };
   } else {
     result = await isolate("tracking", syncTracking(db, adapters));

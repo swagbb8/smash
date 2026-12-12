@@ -69,7 +69,8 @@ enum SupplierPaymentStatus {
   PAID
   AWAITING_FUNDS // supplier wallet too low; waits for a top-up
   MANUAL // over a limit or failed repeatedly; the owner decides
-  PAYMENT_UNKNOWN // the payment call timed out or was interrupted; reconciled read-only, never paid again automatically
+  PAYMENT_UNKNOWN // the payment call timed out or was interrupted; reconciled read-only, never paid again automatically. Stays reserved until the supplier says paid.
+  VOID // the customer order was cancelled or refunded; the supplier will not be paid
 }
 
 enum SupplierOrderStatus {
@@ -427,34 +428,35 @@ model OrderItem {
 
 // Idempotent record: one per (order, supplier). Unique key prevents double submission.
 model SupplierOrder {
-  id                String                  @id @default(cuid())
-  orderId           String
-  order             Order                   @relation(fields: [orderId], references: [id], onDelete: Cascade)
-  supplierId        String
-  supplier          Supplier                @relation(fields: [supplierId], references: [id])
-  idempotencyKey    String                  @unique // `${orderId}:${supplierCode}`
-  status            SupplierOrderStatus     @default(PENDING)
-  externalOrderId   String?
-  costCents         Int                     @default(0) // total charged by the supplier, freight included
-  shippingCents     Int                     @default(0) // freight portion of costCents
-  trackingNumber    String?
-  carrier           String?
-  lastError         String?
-  attempts          Int                     @default(0) // failed submission attempts so far
-  nextAttemptAt     DateTime? // earliest time the worker may retry a failed submission
-  flaggedAt         DateTime? // set once retries are exhausted; the owner must act
-  trackingStatus    String? // supplier's own tracking status, as returned by getTracking
-  trackingCheckedAt DateTime?
-  paymentRef        String? // supplier's payment handle (CJ shipmentOrderId)
-  paymentStatus     SupplierPaymentStatus?
-  paymentAttempts   Int                     @default(0)
-  paymentError      String?
-  paidAt            DateTime?
-  paymentReservedAt DateTime? // when this payment's amount was reserved against the daily budget
-  paymentUnknownAt  DateTime? // when the payment outcome became uncertain
-  assignments       FulfillmentAssignment[]
-  createdAt         DateTime                @default(now())
-  updatedAt         DateTime                @updatedAt
+  id                 String                  @id @default(cuid())
+  orderId            String
+  order              Order                   @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  supplierId         String
+  supplier           Supplier                @relation(fields: [supplierId], references: [id])
+  idempotencyKey     String                  @unique // `${orderId}:${supplierCode}`
+  status             SupplierOrderStatus     @default(PENDING)
+  externalOrderId    String?
+  costCents          Int                     @default(0) // total charged by the supplier, freight included
+  shippingCents      Int                     @default(0) // freight portion of costCents
+  trackingNumber     String?
+  carrier            String?
+  lastError          String?
+  attempts           Int                     @default(0) // failed submission attempts so far
+  nextAttemptAt      DateTime? // earliest time the worker may retry a failed submission
+  flaggedAt          DateTime? // set once retries are exhausted; the owner must act
+  trackingStatus     String? // supplier's own tracking status, as returned by getTracking
+  trackingCheckedAt  DateTime?
+  paymentRef         String? // supplier's payment handle (CJ shipmentOrderId)
+  paymentStatus      SupplierPaymentStatus?
+  paymentAttempts    Int                     @default(0)
+  paymentError       String?
+  paidAt             DateTime?
+  paymentReservedAt  DateTime? // when this payment's amount was reserved against the daily budget
+  paymentUnknownAt   DateTime? // when the payment outcome became uncertain
+  paymentEscalatedAt DateTime? // when the owner was asked to check an uncertain payment (it stays reserved)
+  assignments        FulfillmentAssignment[]
+  createdAt          DateTime                @default(now())
+  updatedAt          DateTime                @updatedAt
 
   @@unique([orderId, supplierId])
 }
@@ -1293,4 +1295,129 @@ model PickList {
   createdAt DateTime @default(now())
 
   @@index([visitorId, createdAt])
+}
+
+enum CheckoutReservationStatus {
+  ACTIVE // holds supplier wallet funds for a checkout that may still be paid
+  CONVERTED // the checkout was paid; the order itself now carries the obligation
+  RELEASED // the checkout can no longer be paid
+}
+
+/// Supplier wallet funds held for one checkout, per prepaid supplier, made before the Stripe session exists.
+model CheckoutReservation {
+  id                String                    @id @default(cuid())
+  checkoutKey       String // same key as the Stripe Checkout idempotency key
+  visitorId         String?
+  customerId        String?
+  supplierId        String
+  supplierCostCents Int
+  shippingCents     Int
+  currency          String                    @default("usd")
+  status            CheckoutReservationStatus @default(ACTIVE)
+  stripeSessionId   String?
+  createdAt         DateTime                  @default(now())
+  expiresAt         DateTime
+  resolvedAt        DateTime?
+  note              String?
+
+  @@unique([checkoutKey, supplierId])
+  @@index([status, expiresAt])
+  @@index([stripeSessionId])
+}
+
+enum LedgerMode {
+  TEST
+  LIVE
+}
+
+/// One balanced double-entry journal entry. (mode, source, externalId) is unique, so the same money event is never booked twice.
+model JournalEntry {
+  id                   String        @id @default(cuid())
+  mode                 LedgerMode
+  source               String // e.g. stripe:txn, stripe:available, supplier:payment, owner:distribution
+  externalId           String
+  occurredAt           DateTime
+  memo                 String
+  orderId              String?
+  availableOn          DateTime? // Stripe: when a pending amount becomes available
+  availabilityPostedAt DateTime? // when the pending-to-available transfer was booked
+  createdAt            DateTime      @default(now())
+  lines                JournalLine[]
+
+  @@unique([mode, source, externalId])
+  @@index([mode, occurredAt])
+  @@index([orderId])
+}
+
+model JournalLine {
+  id          String       @id @default(cuid())
+  entryId     String
+  entry       JournalEntry @relation(fields: [entryId], references: [id], onDelete: Cascade)
+  account     String // code from src/lib/finance/accounts.ts
+  debitCents  Int          @default(0)
+  creditCents Int          @default(0)
+
+  @@index([account])
+}
+
+/// Resumable sync checkpoint (e.g. "stripe:TEST").
+model LedgerSyncState {
+  key                String    @id
+  lastCreated        Int       @default(0) // unix seconds of the newest fully synced balance transaction
+  resumeAfter        String? // balance transaction id to continue from after an interrupted run
+  pageHighCreated    Int       @default(0) // newest created seen in the run in progress
+  syncedAt           DateTime?
+  reconciledAt       DateTime?
+  diffPendingCents   Int?
+  diffAvailableCents Int?
+  unmatched          Int       @default(0) // transactions booked to suspense for review
+  updatedAt          DateTime  @updatedAt
+}
+
+enum PayoutFrequency {
+  DAILY
+  WEEKLY
+  MONTHLY
+}
+
+/// Owner payout rules. Nothing pays out until the owner authorizes it.
+model PayoutSettings {
+  id                    String          @id @default("singleton")
+  enabled               Boolean         @default(false)
+  frequency             PayoutFrequency @default(WEEKLY)
+  minPayoutCents        Int             @default(2500)
+  maxPayoutCents        Int             @default(50000)
+  minRetainedCents      Int             @default(10000) // operating capital that always stays in the business
+  distributePct         Int             @default(50) // share of eligible earnings paid to the owner; the rest is retained
+  monthlyOperatingCents Int             @default(0) // known monthly costs (hosting, subscriptions) held back
+  authorizedAt          DateTime?
+  updatedAt             DateTime        @updatedAt
+}
+
+enum OwnerPayoutKind {
+  STRIPE_PAYOUT // created through the Stripe API to the account's verified bank
+  MANUAL_DISTRIBUTION // the owner moved the money and confirmed it
+}
+
+enum OwnerPayoutStatus {
+  REQUESTED
+  PENDING
+  IN_TRANSIT
+  PAID
+  FAILED
+  CANCELED
+}
+
+model OwnerPayout {
+  id             String            @id @default(cuid())
+  mode           LedgerMode
+  kind           OwnerPayoutKind
+  amountCents    Int
+  status         OwnerPayoutStatus @default(REQUESTED)
+  idempotencyKey String            @unique
+  stripePayoutId String?           @unique
+  arrivalDate    DateTime?
+  failureMessage String?
+  createdAt      DateTime          @default(now())
+  updatedAt      DateTime          @updatedAt
 }

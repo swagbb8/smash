@@ -82,7 +82,7 @@ echo "Scheduler job smash-cron set."
 echo
 echo "Stripe test webhook (once): https://dashboard.stripe.com/test/webhooks/create"
 echo "  Endpoint URL: $URL/api/stripe/webhook"
-echo "  Events: checkout.session.completed, checkout.session.expired, charge.succeeded"
+echo "  Events: checkout.session.completed, checkout.session.expired, checkout.session.async_payment_succeeded, checkout.session.async_payment_failed, charge.succeeded"
 echo "  Then copy its signing secret (whsec_...) and run:"
 echo "    read -rs W && printf '%s' \"\$W\" | gcloud secrets versions add STRIPE_WEBHOOK_SECRET --data-file=- && gcloud run services update $SERVICE --region $REGION --quiet"
 echo

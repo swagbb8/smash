@@ -1,4 +1,5 @@
 import { recordStripeFee } from "../finance/profit";
+import { convertReservations, holdForDelayedPayment, releaseReservations } from "./checkout-reservations";
 import type { Prisma, PrismaClient } from "@prisma/client";
 import type Stripe from "stripe";
 import { markOrderPaid, expireOrder } from "./orders";
@@ -98,9 +99,20 @@ async function finish(db: PrismaClient, event: Stripe.Event, attempts: number, d
 }
 
 async function apply(db: PrismaClient, event: Stripe.Event, deps: StripeEventDeps): Promise<{ status: "PROCESSED" | "IGNORED"; detail?: string }> {
-  if (event.type === "checkout.session.completed") {
+  if (event.type === "checkout.session.async_payment_failed") {
     const session = event.data.object as Stripe.Checkout.Session;
-    if (session.payment_status !== "paid") return { status: "IGNORED", detail: `payment_status ${session.payment_status}` };
+    await releaseReservations(db, session.id, "delayed payment failed");
+    const res = await expireOrder(db, session.id);
+    return res.found ? { status: "PROCESSED", detail: "delayed payment failed" } : { status: "IGNORED", detail: "no order for this checkout session" };
+  }
+  if (event.type === "checkout.session.completed" || event.type === "checkout.session.async_payment_succeeded") {
+    const session = event.data.object as Stripe.Checkout.Session;
+    if (session.payment_status !== "paid") {
+      // A delayed payment method: keep the supplier funds held until it succeeds or fails.
+      await holdForDelayedPayment(db, session.id);
+      return { status: "IGNORED", detail: `payment_status ${session.payment_status}` };
+    }
+    await convertReservations(db, session.id);
     const res = await markOrderPaid(db, session);
     if (!res) return { status: "IGNORED", detail: "no order for this checkout session" };
     if (res.changed) await emptyPurchasedCartLines(db, session, res.orderId);
@@ -111,6 +123,8 @@ async function apply(db: PrismaClient, event: Stripe.Event, deps: StripeEventDep
   }
   if (event.type === "checkout.session.expired") {
     const session = event.data.object as Stripe.Checkout.Session;
+    // An expired session can no longer be paid, so its supplier funds are free again.
+    await releaseReservations(db, session.id, "checkout session expired");
     const res = await expireOrder(db, session.id);
     if (!res.found) return { status: "IGNORED", detail: "no order for this checkout session" };
     return res.changed ? { status: "PROCESSED" } : { status: "IGNORED", detail: `order already ${res.status}` };

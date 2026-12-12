@@ -1,6 +1,9 @@
 import type { PrismaClient } from "@prisma/client";
 import { sellableProductWhere } from "../storefront/visibility";
-import { getStripe, stripeMode } from "../payments/stripe";
+import { stripeMode } from "../payments/stripe";
+import { ledgerStripe, stripeFigures } from "../finance/sweep";
+import { ownerEarnings } from "../finance/earnings";
+import { getPayoutSettings, payoutPreview, type PayoutAccount } from "../finance/payouts";
 import { getAutomationSettings } from "../automation/limits";
 import { CJ_WALLET_URL } from "../automation/supplier-payments";
 
@@ -13,19 +16,6 @@ export const LINKS = {
   cjWallet: CJ_WALLET_URL,
   stripe: "https://dashboard.stripe.com/",
 } as const;
-
-/**
- * Stripe balance, read-only. "available" has settled and can be paid out; "pending" is paid by customers but not
- * settled yet. Null when Stripe is not set up, or a live key is present but live payments are not switched on.
- */
-async function stripeBalance(allowLive: boolean): Promise<{ availableCents: number; pendingCents: number } | null> {
-  if (stripeMode() === "none") return null;
-  try {
-    const b = await getStripe({ allowLive }).balance.retrieve();
-    const usd = (xs: { amount: number; currency: string }[]) => xs.filter((x) => x.currency === "usd").reduce((n, x) => n + x.amount, 0);
-    return { availableCents: usd(b.available), pendingCents: usd(b.pending) };
-  } catch { return null; }
-}
 
 export type OwnerAction = { id: string; title: string; why: string; href: string; button: string; external: boolean };
 
@@ -58,17 +48,10 @@ export async function commandCenter(db: PrismaClient, now = new Date()) {
   if (cj && cj.walletCents !== null && cj.walletCents < settings.supplierReserveCents + owedCents) actions.push({ id: "wallet", title: "Top up the CJ wallet", why: `Wallet $${((cj.walletCents ?? 0) / 100).toFixed(2)} is below what's owed plus your $${(settings.supplierReserveCents / 100).toFixed(2)} reserve.`, href: LINKS.cjWallet, button: "Open CJ wallet", external: true });
   if (openAlerts > 0) actions.push({ id: "alerts", title: `${openAlerts} problem${openAlerts === 1 ? "" : "s"} to look at`, why: "Automation found things that need a decision.", href: "/admin/automation#alerts", button: "View problems", external: false });
 
-  // Money to hold back before paying yourself: refund allowance on recent orders (the 45-day return window) plus
-  // supplier orders still unpaid when they are paid from Stripe money. Revenue is not profit.
-  const refundHold = await db.orderProfit.aggregate({ where: { estimatedAt: { gte: new Date(now.getTime() - 45 * 86_400_000) } }, _sum: { estRefundAllowanceCents: true } });
-  const stripe = await stripeBalance(!!controls?.liveCheckoutEnabled);
-  const holdBackCents = (refundHold._sum.estRefundAllowanceCents ?? 0) + owedCents;
-  const safeToTakeCents = stripe ? Math.max(0, stripe.availableCents - holdBackCents) : null;
+  const money = await moneyPanel(db, { liveCheckoutEnabled: !!controls?.liveCheckoutEnabled }, now);
 
   return {
-    stripe,
-    holdBackCents,
-    safeToTakeCents,
+    money,
     killed: !!controls?.emergencyShutdown,
     liveCheckout: !!controls?.liveCheckoutEnabled,
     supplierOrders: !!controls?.supplierOrdersEnabled,
@@ -89,5 +72,30 @@ export async function commandCenter(db: PrismaClient, now = new Date()) {
     jobs,
     actions,
     newToday: await db.product.count({ where: { ...sellableProductWhere(), createdAt: { gte: dayAgo } } }),
+  };
+}
+
+/**
+ * Owner money view: every figure kept separate (revenue, estimated and reconciled profit, Stripe settled and pending,
+ * wallets, capital, liabilities, eligible and actually distributed), plus the payout preview. Read-only.
+ */
+export async function moneyPanel(db: PrismaClient, controls: { liveCheckoutEnabled: boolean }, now = new Date()) {
+  const s = ledgerStripe(controls);
+  const mode = s?.mode ?? "TEST";
+  const settings = await getPayoutSettings(db);
+  const figures = s ? await stripeFigures(s.stripe) : null;
+  const account: PayoutAccount | null = s ? await s.stripe.accounts.retrieveCurrent().then((a) => a as PayoutAccount).catch(() => null) : null;
+  const earnings = await ownerEarnings(db, mode, figures, settings, now);
+  const preview = await payoutPreview(db, earnings, settings, account, now);
+  const [sync, checkoutHolds, payouts] = await Promise.all([
+    db.ledgerSyncState.findUnique({ where: { key: `stripe:${mode}` } }),
+    db.checkoutReservation.aggregate({ where: { status: "ACTIVE" }, _sum: { supplierCostCents: true, shippingCents: true }, _count: { _all: true } }),
+    db.ownerPayout.findMany({ where: { mode }, orderBy: { createdAt: "desc" }, take: 5 }),
+  ]);
+  return {
+    mode, earnings, preview, settings, payouts,
+    stripeConnected: !!s, payoutSchedule: account?.settings?.payouts?.schedule?.interval ?? null,
+    sync: sync ? { syncedAt: sync.syncedAt, reconciledAt: sync.reconciledAt, diffPendingCents: sync.diffPendingCents, diffAvailableCents: sync.diffAvailableCents, unmatched: sync.unmatched } : null,
+    checkoutHolds: { count: checkoutHolds._count._all, cents: (checkoutHolds._sum.supplierCostCents ?? 0) + (checkoutHolds._sum.shippingCents ?? 0) },
   };
 }

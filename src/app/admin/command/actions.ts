@@ -7,6 +7,20 @@ import { requireAdmin } from "@/lib/admin/auth";
 import { setControls } from "@/lib/runtime";
 import { testConnection } from "@/lib/supplier/connections";
 import { stripeMode, getStripe } from "@/lib/payments/stripe";
+import { checkPassword } from "@/lib/admin/auth";
+import { randomUUID } from "node:crypto";
+import type { PayoutFrequency } from "@prisma/client";
+import { getPayoutSettings, recordManualDistribution } from "@/lib/finance/payouts";
+import { postEntry, walletTopUpEntry } from "@/lib/finance/ledger";
+import { ledgerStripe } from "@/lib/finance/sweep";
+
+/** "12.34" -> 1234 without floating point. Null when it is not a plain amount. */
+export async function parseCents(v: FormDataEntryValue | null): Promise<number | null> {
+  const m = String(v ?? "").trim().replace(/[$,]/g, "").match(/^(\d{1,7})(?:\.(\d{1,2}))?$/);
+  if (!m) return null;
+  return Number(m[1]) * 100 + Number((m[2] ?? "").padEnd(2, "0"));
+}
+const back = (msg: string): never => redirect("/admin/command?msg=" + encodeURIComponent(msg) + "#money");
 
 const audit = (action: string, detail: object) => db.auditLog.create({ data: { actor: "owner", action, detail } });
 
@@ -51,4 +65,51 @@ export async function testAllAction() {
   }
   await audit("command.test-all", { results });
   redirect("/admin/command?tested=1");
+}
+
+/** Payout rules. Needs the admin password; turning automatic payouts on also needs the word AUTHORIZE. */
+export async function payoutSettingsAction(fd: FormData) {
+  await requireAdmin();
+  if (!checkPassword(String(fd.get("password") ?? ""))) back("Wrong password. Nothing changed.");
+  const current = await getPayoutSettings(db);
+  const enable = fd.get("enabled") === "on";
+  if (enable && !current.authorizedAt && String(fd.get("confirm") ?? "").trim().toUpperCase() !== "AUTHORIZE") back("Type AUTHORIZE to turn on automatic payouts.");
+  const cents = async (k: string) => (await parseCents(fd.get(k))) ?? null;
+  const [min, max, keep, running] = await Promise.all([cents("min"), cents("max"), cents("keep"), cents("running")]);
+  if (min === null || max === null || keep === null || running === null || max < min) back("Check the amounts: whole dollars or dollars and cents, and the maximum at least the minimum.");
+  const pct = Math.round(Number(fd.get("pct")));
+  if (!Number.isInteger(pct) || pct < 0 || pct > 100) back("Share must be 0 to 100%.");
+  const freq = String(fd.get("frequency")) as PayoutFrequency;
+  if (!["DAILY", "WEEKLY", "MONTHLY"].includes(freq)) back("Pick how often.");
+  const data = { frequency: freq, minPayoutCents: min!, maxPayoutCents: max!, minRetainedCents: keep!, monthlyOperatingCents: running!, distributePct: pct, enabled: enable, authorizedAt: enable ? (current.authorizedAt ?? new Date()) : null };
+  await db.payoutSettings.update({ where: { id: "singleton" }, data });
+  await audit("settings.payouts", { ...data, authorizedAt: data.authorizedAt?.toISOString() ?? null });
+  revalidatePath("/admin/command");
+  back(enable ? (current.authorizedAt ? "Payout settings saved." : "Automatic payouts authorized.") : "Payout settings saved. Automatic payouts are off.");
+}
+
+/** The owner moved money to themselves outside Stripe. Records it in the books only. */
+export async function manualDistributionAction(fd: FormData) {
+  await requireAdmin();
+  if (fd.get("confirm") !== "on") back("Tick the box to confirm the money has actually moved.");
+  const amount = await parseCents(fd.get("amount"));
+  if (!amount) back("Enter the amount you moved.");
+  const controls = await db.controlSettings.findUnique({ where: { id: "singleton" } });
+  const mode = ledgerStripe({ liveCheckoutEnabled: !!controls?.liveCheckoutEnabled })?.mode ?? "TEST";
+  await recordManualDistribution(db, mode, amount!);
+  await audit("owner.distribution", { amountCents: amount, mode });
+  revalidatePath("/admin/command");
+  back(`Recorded $${(amount! / 100).toFixed(2)} paid to you.`);
+}
+
+/** The owner topped up the CJ wallet. Records it in the books (real supplier money is always LIVE). */
+export async function walletTopUpAction(fd: FormData) {
+  await requireAdmin();
+  const amount = await parseCents(fd.get("amount"));
+  if (!amount) back("Enter the top-up amount.");
+  const from = fd.get("from") === "owner" ? "owner" : "bank";
+  await postEntry(db, walletTopUpEntry({ mode: "LIVE", id: randomUUID(), supplierCode: "cj", amountCents: amount!, from, at: new Date() }));
+  await audit("wallet.topup", { amountCents: amount, from });
+  revalidatePath("/admin/command");
+  back(`Recorded a $${(amount! / 100).toFixed(2)} CJ top-up.`);
 }

@@ -12,6 +12,9 @@ import { currentCustomer } from "@/lib/accounts/session";
 import { CustomerFacingError } from "@/lib/errors";
 import { isSameOrigin } from "@/lib/security/request";
 import { checkoutIdempotencyKey, withIdempotencyRetry } from "@/lib/payments/idempotency";
+import { reserveCheckoutFunding } from "@/lib/automation/supplier-payments";
+import { bindReservations, checkoutWindow, noteReservations } from "@/lib/payments/checkout-reservations";
+import { getActiveAdapters } from "@/lib/runtime";
 
 
 /** Creates a Stripe Checkout Session. Test mode unless the owner has explicitly enabled live checkout. */
@@ -38,15 +41,23 @@ export async function POST(req: Request) {
     const stripe = getStripe({ allowLive: controls.liveCheckoutEnabled });
     // A double click or a resubmitted form sends the same cart twice. The same idempotency key makes Stripe return
     // the same session (and coupon) instead of a second one, so the customer can never hold two open checkouts.
-    const key = checkoutIdempotencyKey({ visitorId: vid, customerId: customer?.id ?? null, prepared });
+    // One session per cart per 30-minute window, so the parameters (including expires_at) are identical for a key.
+    const window = checkoutWindow();
+    const key = `${checkoutIdempotencyKey({ visitorId: vid, customerId: customer?.id ?? null, prepared })}-${window.bucket}`;
+    // Hold the supplier wallet funds for this cart before Stripe can take the customer's money.
+    const funding = await reserveCheckoutFunding(db, prepared.lines.map((l) => ({ variantId: l.variantId, quantity: l.quantity })), {
+      checkoutKey: key, visitorId: vid, customerId: customer?.id ?? null, expiresAt: window.holdUntil, loadAdapters: () => getActiveAdapters(db),
+    });
+    if (!funding.ok) throw new CustomerFacingError("Checkout is paused for a few minutes. Please try again shortly.");
     const discounts = prepared.discountCents > 0
       ? [{ coupon: (await withIdempotencyRetry(() => stripe.coupons.create({ amount_off: prepared.discountCents, currency: brand.currency, duration: "once", name: prepared.couponCode ?? "Discount" }, { idempotencyKey: `coupon-${key}` }))).id }]
       : undefined;
     // SITE_URL is read at run time (Cloud Run sets it after deploy); NEXT_PUBLIC_SITE_URL is baked in at build time.
     // Without either, use the address this request came in on rather than localhost.
     const site = (process.env.SITE_URL || process.env.NEXT_PUBLIC_SITE_URL || new URL(req.url).origin).replace(/\/$/, "");
-    const session = await withIdempotencyRetry(() => stripe.checkout.sessions.create({
-      mode: "payment",
+    const params = {
+      mode: "payment" as const,
+      expires_at: window.expiresAtUnix,
       line_items: toStripeLineItems(prepared),
       success_url: `${site}/checkout/success?session_id={CHECKOUT_SESSION_ID}`,
       cancel_url: `${site}/checkout/cancel`,
@@ -56,7 +67,19 @@ export async function POST(req: Request) {
       ...stripeTaxParams(prepared),
       // cart: lets the payment webhook empty the purchased lines from this visitor's cart.
       metadata: { brand: brand.name, ...(vid ? { cart: vid } : {}) },
-    }, { idempotencyKey: `checkout-${key}` }));
+    };
+    const create = () => withIdempotencyRetry(() => stripe.checkout.sessions.create(params, { idempotencyKey: `checkout-${key}` }));
+    let session: Awaited<ReturnType<typeof create>>;
+    try {
+      session = await create();
+    } catch (first) {
+      // The session may exist even though the call failed. The same key and parameters return it if it does.
+      try { session = await create(); } catch {
+        await noteReservations(db, key, "checkout session creation failed; held until its expiry time").catch(() => {});
+        throw first;
+      }
+    }
+    await bindReservations(db, key, session.id, session.expires_at ?? window.expiresAtUnix);
     try {
       await createPendingOrder(db, prepared, "pending@checkout", session.id, customer?.id ?? null);
     } catch (e) {

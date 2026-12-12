@@ -9,7 +9,7 @@ const db = new PrismaClient();
 beforeAll(async () => { await db.$connect(); });
 afterAll(async () => { await db.$disconnect(); });
 beforeEach(async () => {
-  await db.$executeRawUnsafe(`TRUNCATE "AutomationAlert","OrderEvent","SupplierOrder","Order","Supplier","AutomationSettings" RESTART IDENTITY CASCADE`);
+  await db.$executeRawUnsafe(`TRUNCATE "JournalEntry","CheckoutReservation","AutomationAlert","OrderEvent","SupplierOrder","Order","Supplier","AutomationSettings" RESTART IDENTITY CASCADE`);
 });
 
 type FakeOpts = { wallet?: number; paidAlready?: boolean; payThrows?: boolean | "refused" | "timeout"; paidAfterError?: boolean; statusLag?: number; payDelayMs?: number };
@@ -101,7 +101,7 @@ describe("automatic supplier payment", () => {
     await setup();
     const ok = fake({ payThrows: true, paidAfterError: true });
     expect((await payDueSupplierOrders(db, ok.adapters))[0]).toMatchObject({ outcome: "PAID", note: "confirmed after an error" });
-    await db.$executeRawUnsafe(`TRUNCATE "AutomationAlert","OrderEvent","SupplierOrder","Order","Supplier","AutomationSettings" RESTART IDENTITY CASCADE`);
+    await db.$executeRawUnsafe(`TRUNCATE "JournalEntry","CheckoutReservation","AutomationAlert","OrderEvent","SupplierOrder","Order","Supplier","AutomationSettings" RESTART IDENTITY CASCADE`);
     const so = await setup();
     const bad = fake({ payThrows: "refused" });
     expect((await payDueSupplierOrders(db, bad.adapters))[0].outcome).toBe("RETRY");
@@ -115,9 +115,33 @@ describe("automatic supplier payment", () => {
     expect((await payDueSupplierOrders(db, f.adapters, t0))[0].outcome).toBe("UNKNOWN");
     expect((await db.supplierOrder.findUniqueOrThrow({ where: { id: so.id } })).paymentStatus).toBe("PAYMENT_UNKNOWN");
     expect((await payDueSupplierOrders(db, f.adapters, new Date(t0.getTime() + 5 * 60_000)))[0].outcome).toBe("UNKNOWN");
-    expect((await payDueSupplierOrders(db, f.adapters, new Date(t0.getTime() + 61 * 60_000)))[0].outcome).toBe("MANUAL");
+    expect((await payDueSupplierOrders(db, f.adapters, new Date(t0.getTime() + 61 * 60_000)))[0]).toMatchObject({ outcome: "UNKNOWN", note: "owner asked to check" });
+    const row = await db.supplierOrder.findUniqueOrThrow({ where: { id: so.id } });
+    expect(row.paymentStatus).toBe("PAYMENT_UNKNOWN"); // still reserved
+    expect(row.paymentEscalatedAt).not.toBeNull();
+    await payDueSupplierOrders(db, f.adapters, new Date(t0.getTime() + 90 * 60_000));
     expect(f.calls.pay).toBe(1);
     expect(await db.automationAlert.count({ where: { dedupeKey: `pay-unknown:${so.id}` } })).toBe(1);
+  });
+
+  it("an escalated unknown payment still counts against the daily limit", async () => {
+    const first = await setup(4500);
+    const t0 = new Date();
+    await payDueSupplierOrders(db, fake({ payThrows: "timeout" }).adapters, t0);
+    await payDueSupplierOrders(db, fake({ payThrows: "timeout" }).adapters, new Date(t0.getTime() + 61 * 60_000)); // escalated
+    await addOrder(first.supplierId, 3000, { paymentStatus: "PAID", paidAt: new Date(t0.getTime() + 61 * 60_000) }); // $30 paid today
+    await addOrder(first.supplierId, 4000); // 45 unknown + 30 paid + 40 = 115 > 100
+    const f = fake({});
+    const out = await payDueSupplierOrders(db, f.adapters, new Date(t0.getTime() + 62 * 60_000));
+    expect(out.find((o) => o.note === "daily supplier spend limit reached")).toBeTruthy();
+    expect(f.calls.pay).toBe(0);
+  });
+
+  it("a cancelled customer order voids the supplier payment and is not owed", async () => {
+    const so = await setup(1500);
+    await db.order.update({ where: { id: so.orderId }, data: { status: "CANCELLED" } });
+    await payDueSupplierOrders(db, fake({}).adapters);
+    expect((await db.supplierOrder.findUniqueOrThrow({ where: { id: so.id } })).paymentStatus).toBe("VOID");
   });
 
   it("supplier takes the money but the response is lost: exactly one payment, settled by reconciliation", async () => {

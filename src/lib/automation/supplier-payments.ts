@@ -3,6 +3,7 @@ import { SupplierError, type SupplierAdapter } from "../supplier/types";
 import { getAutomationSettings } from "./limits";
 import { raiseAlert } from "./alerts";
 import { routeVariant } from "./fulfillment";
+import { postEntry, supplierPaymentEntry } from "../finance/ledger";
 
 /**
  * Pays supplier orders that were created unpaid (CJ payType=3) from the supplier's prepaid wallet.
@@ -16,7 +17,9 @@ import { routeVariant } from "./fulfillment";
  *   5. Pay, outside any transaction.
  *   6. A clear refusal from the supplier is a failure and may be retried. A timeout, network error or crash leaves
  *      the outcome unknown: the row becomes PAYMENT_UNKNOWN, keeps its reservation, and is only ever reconciled
- *      read-only. It is never paid again automatically; after UNKNOWN_ESCALATE_MS the owner is asked to check.
+ *      read-only. It is never paid again automatically; after UNKNOWN_ESCALATE_MS the owner is asked to check, and it
+ *      stays PAYMENT_UNKNOWN (still reserved) until the supplier reports it paid. Needing the owner is a flag
+ *      (paymentEscalatedAt), not a change of payment state, so the money stays counted.
  */
 export const MAX_PAYMENT_ATTEMPTS = 3;
 const STALE_PAYING_MS = 10 * 60_000;
@@ -25,8 +28,10 @@ export const UNKNOWN_ESCALATE_MS = 60 * 60_000;
 const SPEND_LOCK_KEY = 73_422_101;
 export const CJ_WALLET_URL = "https://www.cjdropshipping.com/my.html";
 
-/** Payment states that still owe the supplier money (reserved or due). */
-export const OWED_STATUSES: SupplierPaymentStatus[] = ["UNPAID", "AWAITING_FUNDS", "PAYING", "PAYMENT_UNKNOWN"];
+/** Payment states that still owe the supplier money (reserved, due, or waiting for the owner to pay it). */
+export const OWED_STATUSES: SupplierPaymentStatus[] = ["UNPAID", "AWAITING_FUNDS", "PAYING", "PAYMENT_UNKNOWN", "MANUAL"];
+/** Postgres advisory lock key that serialises checkout funding reservations. */
+const FUNDING_LOCK_KEY = 73_422_103;
 /** Payment states that hold a reservation against the daily budget. */
 const RESERVED_STATUSES: SupplierPaymentStatus[] = ["PAYING", "PAYMENT_UNKNOWN"];
 const PREPAID = ["PREPAID_MANUAL_TOPUP", "PREPAID_AUTOMATIC_TOPUP"] as const;
@@ -70,10 +75,11 @@ export async function refreshSupplierWallets(db: PrismaClient, adapters: Map<str
 /**
  * Money the store has committed to a prepaid supplier that its wallet balance does not yet reflect:
  * supplier orders not yet paid (including in-flight reservations), supplier orders paid after the balance was read,
- * supplier orders being created, and paid or pending customer orders with no supplier order yet (counted in full
- * against each wallet, which is conservative when there is more than one).
+ * supplier orders being created, paid customer orders with no supplier order yet (counted in full against each
+ * wallet, which is conservative when there is more than one), and active checkout reservations.
  */
-async function walletObligations(db: PrismaClient, supplierId: string, walletCheckedAt: Date, now: Date) {
+type ReadDb = Pick<PrismaClient, "supplierOrder" | "orderItem" | "checkoutReservation">;
+export async function walletObligations(db: ReadDb, supplierId: string, walletCheckedAt: Date, now: Date, exceptCheckoutKey?: string) {
   const owed = await sumCost(db, {
     supplierId,
     OR: [
@@ -87,45 +93,48 @@ async function walletObligations(db: PrismaClient, supplierId: string, walletChe
       order: {
         OR: [
           { status: { in: ["PAID", "AWAITING_APPROVAL"] }, supplierOrders: { none: {} } },
-          { status: "PENDING_PAYMENT", createdAt: { gte: new Date(now.getTime() - 60 * 60_000) } },
         ],
       },
     },
     select: { quantity: true, unitCostCents: true },
   });
-  return owed + waiting.reduce((n, i) => n + i.quantity * i.unitCostCents, 0);
+  // Checkouts that may still be paid hold their supplier cost until Stripe says they cannot be.
+  const held = await db.checkoutReservation.aggregate({
+    where: { supplierId, status: "ACTIVE", ...(exceptCheckoutKey ? { checkoutKey: { not: exceptCheckoutKey } } : {}) },
+    _sum: { supplierCostCents: true, shippingCents: true },
+  });
+  void now;
+  return owed + waiting.reduce((n, i) => n + i.quantity * i.unitCostCents, 0) + (held._sum.supplierCostCents ?? 0) + (held._sum.shippingCents ?? 0);
 }
 
 export type FundingCheck = { ok: true } | { ok: false; supplierCode: string; reason: "missing" | "stale" | "short"; detail: string };
+type PlanItem = { supplierId: string; code: string; walletCents: number; checkedAt: Date; costCents: number; shippingCents: number };
+type FundingOpts = { loadAdapters?: () => Promise<Map<string, SupplierAdapter>>; now?: Date };
 
 /**
- * Before a customer pays: can every prepaid supplier in this cart fund it? A missing or stale balance is never taken
- * as enough money: a stale one is refreshed first, and if that fails checkout waits. Only applies while automatic
- * supplier payment is on.
+ * Routes the cart and makes sure every prepaid supplier it needs has a fresh balance. A missing or stale balance is
+ * never taken as enough money: a stale one is refreshed, and if that fails the cart cannot be funded.
  */
-export async function checkFulfillmentFunding(
-  db: PrismaClient,
-  cart: { variantId: string; quantity: number }[],
-  opts: { loadAdapters?: () => Promise<Map<string, SupplierAdapter>>; now?: Date } = {},
-): Promise<FundingCheck> {
+async function fundingPlan(db: PrismaClient, cart: { variantId: string; quantity: number }[], opts: FundingOpts): Promise<{ ok: true; items: PlanItem[] } | Extract<FundingCheck, { ok: false }>> {
   const now = opts.now ?? new Date();
   const settings = await getAutomationSettings(db);
-  if (!settings.autoPaySupplierOrders) return { ok: true };
-
-  const need = new Map<string, number>(); // supplierId -> this cart's supplier cost
+  const need = new Map<string, { cost: number; ship: number }>();
   for (const line of cart) {
     const r = await routeVariant(db, line.variantId, line.quantity);
-    if (r) need.set(r.supplierId, (need.get(r.supplierId) ?? 0) + (r.costCents + r.shippingCents) * line.quantity);
+    if (!r) continue;
+    const n = need.get(r.supplierId) ?? { cost: 0, ship: 0 };
+    n.cost += r.costCents * line.quantity;
+    n.ship += r.shippingCents * line.quantity;
+    need.set(r.supplierId, n);
   }
-  if (!need.size) return { ok: true };
+  if (!need.size) return { ok: true, items: [] };
   const wallets = await db.supplier.findMany({ where: { id: { in: [...need.keys()] }, fundingType: { in: [...PREPAID] } } });
   let adapters: Map<string, SupplierAdapter> | null = null;
-
+  const items: PlanItem[] = [];
   for (const s of wallets) {
     let walletCents = s.walletCents;
     let checkedAt = s.walletCheckedAt;
-    const maxAge = settings.walletMaxAgeMinutes * 60_000;
-    if (walletCents === null || !checkedAt || now.getTime() - checkedAt.getTime() > maxAge) {
+    if (walletCents === null || !checkedAt || now.getTime() - checkedAt.getTime() > settings.walletMaxAgeMinutes * 60_000) {
       try {
         adapters ??= opts.loadAdapters ? await opts.loadAdapters() : new Map();
         const a = adapters.get(s.code);
@@ -138,18 +147,82 @@ export async function checkFulfillmentFunding(
         return { ok: false, supplierCode: s.code, reason, detail: `${s.code.toUpperCase()} wallet balance is ${reason} and could not be refreshed` };
       }
     }
-    const obligations = await walletObligations(db, s.id, checkedAt!, now);
-    const capacity = walletCents! - obligations - settings.supplierReserveCents - need.get(s.id)!;
+    const n = need.get(s.id)!;
+    items.push({ supplierId: s.id, code: s.code, walletCents: walletCents!, checkedAt: checkedAt!, costCents: n.cost, shippingCents: n.ship });
+  }
+  return { ok: true, items };
+}
+
+async function shortAlert(db: PrismaClient, code: string, walletCents: number, obligations: number, reserveCents: number, now: Date) {
+  await raiseAlert(db, {
+    kind: "supplier_wallet_low", dedupeKey: `wallet-low:${code}`, severity: "needs_attention",
+    subject: `${code.toUpperCase()} wallet is too low: checkout is paused for its products`,
+    message: `Wallet ${usd(walletCents)}, already committed ${usd(obligations)}, reserve ${usd(reserveCents)}. Top up: ${CJ_WALLET_URL}`,
+  }, now);
+}
+
+/** Read-only check (no reservation): can every prepaid supplier in this cart fund it right now? */
+export async function checkFulfillmentFunding(db: PrismaClient, cart: { variantId: string; quantity: number }[], opts: FundingOpts = {}): Promise<FundingCheck> {
+  const now = opts.now ?? new Date();
+  const settings = await getAutomationSettings(db);
+  if (!settings.autoPaySupplierOrders) return { ok: true };
+  const plan = await fundingPlan(db, cart, opts);
+  if (!plan.ok) return plan;
+  for (const p of plan.items) {
+    const obligations = await walletObligations(db, p.supplierId, p.checkedAt, now);
+    const capacity = p.walletCents - obligations - settings.supplierReserveCents - p.costCents - p.shippingCents;
     if (capacity < 0) {
-      await raiseAlert(db, {
-        kind: "supplier_wallet_low", dedupeKey: `wallet-low:${s.code}`, severity: "needs_attention",
-        subject: `${s.code.toUpperCase()} wallet is too low: checkout is paused for its products`,
-        message: `Wallet ${usd(walletCents!)}, already committed ${usd(obligations)}, reserve ${usd(settings.supplierReserveCents)}. Top up: ${CJ_WALLET_URL}`,
-      }, now);
-      return { ok: false, supplierCode: s.code, reason: "short", detail: `${s.code.toUpperCase()} wallet short by ${usd(-capacity)}` };
+      await shortAlert(db, p.code, p.walletCents, obligations, settings.supplierReserveCents, now);
+      return { ok: false, supplierCode: p.code, reason: "short", detail: `${p.code.toUpperCase()} wallet short by ${usd(-capacity)}` };
     }
   }
   return { ok: true };
+}
+
+/**
+ * Holds supplier wallet funds for one checkout before its Stripe session is created. The capacity check and the
+ * insert happen under one lock, so two customers cannot both be promised the last of the wallet. The same checkout
+ * key is idempotent (a double click keeps one reservation). Expired reservations are released by the sweeper only
+ * once Stripe confirms the session cannot be paid (payments/checkout-reservations.ts).
+ */
+export async function reserveCheckoutFunding(
+  db: PrismaClient,
+  cart: { variantId: string; quantity: number }[],
+  r: FundingOpts & { checkoutKey: string; visitorId?: string | null; customerId?: string | null; expiresAt: Date },
+): Promise<FundingCheck & { reservationIds?: string[] }> {
+  const now = r.now ?? new Date();
+  const settings = await getAutomationSettings(db);
+  if (!settings.autoPaySupplierOrders) return { ok: true, reservationIds: [] };
+  const plan = await fundingPlan(db, cart, r);
+  if (!plan.ok) return plan;
+  if (!plan.items.length) return { ok: true, reservationIds: [] };
+  const result = await db.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(${FUNDING_LOCK_KEY})`;
+    const existing = await tx.checkoutReservation.findMany({ where: { checkoutKey: r.checkoutKey } });
+    if (existing.length && existing.every((e) => e.status !== "RELEASED")) return { ok: true as const, reservationIds: existing.map((e) => e.id) };
+    for (const p of plan.items) {
+      const obligations = await walletObligations(tx, p.supplierId, p.checkedAt, now, r.checkoutKey);
+      const capacity = p.walletCents - obligations - settings.supplierReserveCents - p.costCents - p.shippingCents;
+      if (capacity < 0) return { ok: false as const, p, obligations, capacity };
+    }
+    const ids: string[] = [];
+    for (const p of plan.items) {
+      const data = { visitorId: r.visitorId ?? null, customerId: r.customerId ?? null, supplierCostCents: p.costCents, shippingCents: p.shippingCents, status: "ACTIVE" as const, expiresAt: r.expiresAt, stripeSessionId: null, resolvedAt: null, note: null };
+      const row = await tx.checkoutReservation.upsert({
+        where: { checkoutKey_supplierId: { checkoutKey: r.checkoutKey, supplierId: p.supplierId } },
+        create: { checkoutKey: r.checkoutKey, supplierId: p.supplierId, ...data },
+        update: data,
+        select: { id: true },
+      });
+      ids.push(row.id);
+    }
+    return { ok: true as const, reservationIds: ids };
+  });
+  if (!result.ok) {
+    await shortAlert(db, result.p.code, result.p.walletCents, result.obligations, settings.supplierReserveCents, now);
+    return { ok: false, supplierCode: result.p.code, reason: "short", detail: `${result.p.code.toUpperCase()} wallet short by ${usd(-result.capacity)}` };
+  }
+  return result;
 }
 
 /** For the owner dashboard: true when automatic payment is on and a prepaid wallet is unknown or cannot cover what is owed plus the reserve. */
@@ -184,8 +257,12 @@ function dueRows(db: PrismaClient, now: Date) {
 }
 
 async function markPaid(db: PrismaClient, so: Row, now: Date, how: string) {
-  await db.supplierOrder.update({ where: { id: so.id }, data: { paymentStatus: "PAID", paidAt: so.paidAt ?? now, paymentError: null, paymentUnknownAt: null } });
+  const paidAt = so.paidAt ?? now;
+  await db.supplierOrder.update({ where: { id: so.id }, data: { paymentStatus: "PAID", paidAt, paymentError: null, paymentUnknownAt: null, paymentEscalatedAt: null } });
   await db.orderEvent.create({ data: { orderId: so.orderId, type: "SUPPLIER_PAID", message: `${so.supplier.code} paid ${usd(so.costCents)} (${how})` } });
+  // Real supplier money is LIVE in the ledger whatever mode Stripe is in; the sandbox supplier is TEST.
+  await postEntry(db, supplierPaymentEntry({ mode: so.supplier.code === "mock" ? "TEST" : "LIVE", supplierOrderId: so.id, supplierCode: so.supplier.code, orderId: so.orderId, costCents: so.costCents, shippingCents: so.shippingCents, paidAt }))
+    .catch((e) => console.error("ledger: supplier payment not booked", (e as Error).message));
 }
 
 /** Read-only follow-up for a payment whose outcome is unknown (or an owner-handled MANUAL row). Never pays. */
@@ -199,14 +276,15 @@ async function reconcile(db: PrismaClient, a: SupplierAdapter, so: Row, now: Dat
     return { supplierOrderId: so.id, outcome: "UNKNOWN", note: "interrupted payment" };
   }
   const since = so.paymentUnknownAt ?? so.updatedAt;
-  if (now.getTime() - since.getTime() > UNKNOWN_ESCALATE_MS) {
-    await db.supplierOrder.update({ where: { id: so.id }, data: { paymentStatus: "MANUAL", paymentError: `payment outcome still unknown after ${Math.round(UNKNOWN_ESCALATE_MS / 60_000)} minutes` } });
+  if (!so.paymentEscalatedAt && now.getTime() - since.getTime() > UNKNOWN_ESCALATE_MS) {
+    // The owner is asked to check, but the payment stays PAYMENT_UNKNOWN and keeps its reservation until the supplier answers.
+    await db.supplierOrder.update({ where: { id: so.id }, data: { paymentEscalatedAt: now, paymentError: `payment outcome still unknown after ${Math.round(UNKNOWN_ESCALATE_MS / 60_000)} minutes` } });
     await raiseAlert(db, {
       kind: "supplier_payment_manual", dedupeKey: `pay-unknown:${so.id}`, severity: "needs_attention",
       subject: `Order ${so.order.number}: check whether ${so.supplier.code.toUpperCase()} was paid`,
       message: `A ${usd(so.costCents)} payment may or may not have gone through. Open the order in ${so.supplier.code.toUpperCase()} (${CJ_WALLET_URL}). If it is unpaid, pay it there. SMASH will not pay it again by itself.`,
     }, now);
-    return { supplierOrderId: so.id, outcome: "MANUAL", note: "unknown outcome escalated" };
+    return { supplierOrderId: so.id, outcome: "UNKNOWN", note: "owner asked to check" };
   }
   return { supplierOrderId: so.id, outcome: "UNKNOWN", note: st ? "supplier still shows unpaid" : "could not read the supplier's order status" };
 }
@@ -235,8 +313,8 @@ export async function payDueSupplierOrders(db: PrismaClient, adapters: Map<strin
     if (!a?.payOrder || !a.getOrderStatus) { out.push({ supplierOrderId: so.id, outcome: "SKIPPED", note: "supplier cannot be paid automatically" }); continue; }
     if (so.paymentStatus === "PAYMENT_UNKNOWN" || so.paymentStatus === "PAYING" || so.paymentStatus === "MANUAL") { out.push(await reconcile(db, a, so, now)); continue; }
     if (["REFUNDED", "CANCELLED"].includes(so.order.status)) {
-      await db.supplierOrder.update({ where: { id: so.id }, data: { paymentStatus: "MANUAL", paymentError: `customer order is ${so.order.status}; not paying the supplier` } });
-      out.push({ supplierOrderId: so.id, outcome: "MANUAL" });
+      await db.supplierOrder.update({ where: { id: so.id }, data: { paymentStatus: "VOID", paymentError: `customer order is ${so.order.status}; not paying the supplier` } });
+      out.push({ supplierOrderId: so.id, outcome: "SKIPPED", note: "customer order cancelled" });
       continue;
     }
 
