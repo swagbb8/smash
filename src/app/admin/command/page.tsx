@@ -71,6 +71,7 @@ export default async function CommandPage({ searchParams }: { searchParams: Prom
       </section>
 
       <MoneySection m={c.money} />
+      {c.funding ? <FundingSection f={c.funding} /> : null}
 
       <section aria-labelledby="buttons" className="space-y-2">
         <h2 id="buttons" className="text-sm font-extrabold text-neutral-700">Buttons</h2>
@@ -94,6 +95,9 @@ export default async function CommandPage({ searchParams }: { searchParams: Prom
         <form action={supplierPaymentsAction} className="mt-3 flex flex-wrap items-end gap-3">
           <label className="text-sm font-semibold">Keep in wallet ($)
             <input name="reserve" type="number" min="0" max="10000" step="1" defaultValue={Math.round(c.reserveCents / 100)} className="mt-1 block h-11 w-28 rounded-xl border px-3" />
+          </label>
+          <label className="text-sm font-semibold">Wallet target ($, 0 = automatic)
+            <input name="target" type="number" min="0" max="100000" step="1" defaultValue={Math.round((c.funding?.targetCents ?? 0) / 100)} className="mt-1 block h-11 w-28 rounded-xl border px-3" />
           </label>
           <input type="hidden" name="autoPay" value={c.autoPay ? "0" : "1"} />
           <button className={`min-h-11 rounded-full px-5 text-sm font-extrabold ${c.autoPay ? "bg-neutral-200" : "bg-neutral-900 text-white"}`}>{c.autoPay ? "Turn auto-pay off" : "Turn auto-pay on"}</button>
@@ -157,7 +161,8 @@ function MoneySection({ m }: { m: Money }) {
         {p.via === "manual" && e.verified && e.eligibleCents > 0 ? (
           <form action={manualDistributionAction} className="mt-3 space-y-2">
             <label className="block font-semibold">Amount you moved ($)<input name="amount" inputMode="decimal" defaultValue={(e.eligibleCents / 100).toFixed(2)} className={field} /></label>
-            <label className="flex items-center gap-2"><input type="checkbox" name="confirm" className="size-5" /> The money has actually arrived in my account</label>
+            <label className="block font-semibold">Record it as<select name="kind" className={field}><option value="distribution">Distribution (profit paid to me)</option><option value="withdrawal">Withdrawal (money I took out)</option></select></label>
+            <label className="flex items-center gap-2"><input type="checkbox" name="confirm" className="size-5" /> The money has actually arrived in my personal account</label>
             <button className="min-h-11 rounded-full bg-neutral-900 px-5 font-extrabold text-white">I moved it</button>
           </form>
         ) : null}
@@ -173,6 +178,9 @@ function MoneySection({ m }: { m: Money }) {
           <label className="font-semibold">Largest payout ($)<input name="max" inputMode="decimal" defaultValue={(s.maxPayoutCents / 100).toFixed(2)} className={field} /></label>
           <label className="font-semibold">Always keep ($)<input name="keep" inputMode="decimal" defaultValue={(s.minRetainedCents / 100).toFixed(2)} className={field} /></label>
           <label className="font-semibold">Monthly running costs ($)<input name="running" inputMode="decimal" defaultValue={(s.monthlyOperatingCents / 100).toFixed(2)} className={field} /></label>
+          <label className="col-span-2 font-semibold">The bank on my Stripe account is<select name="goesTo" defaultValue={s.stripePayoutGoesTo} className={field}><option value="BUSINESS_BANK">My business bank (payouts stay business money)</option><option value="PERSONAL">My personal account (payouts are paid to me)</option></select></label>
+          <label className="font-semibold">Business bank name<input name="businessLabel" defaultValue={s.businessBankLabel ?? ""} placeholder="e.g. Chase business" className={field} /></label>
+          <label className="font-semibold">Personal account name<input name="personalLabel" defaultValue={s.personalAccountLabel ?? ""} placeholder="e.g. Chase personal" className={field} /></label>
           <label className="col-span-2 flex items-center gap-2 font-semibold"><input type="checkbox" name="enabled" defaultChecked={s.enabled} className="size-5" /> Pay me automatically</label>
           {!s.authorizedAt ? <label className="col-span-2 font-semibold">To turn it on, type AUTHORIZE<input name="confirm" autoComplete="off" className={field} /></label> : null}
           <label className="col-span-2 font-semibold">Admin password<input name="password" type="password" autoComplete="current-password" className={field} /></label>
@@ -189,6 +197,41 @@ function MoneySection({ m }: { m: Money }) {
           <button className="col-span-2 min-h-11 rounded-full bg-neutral-100 px-5 font-extrabold">Record top-up</button>
         </form>
       </details>
+    </section>
+  );
+}
+
+type FundingView = NonNullable<Awaited<ReturnType<typeof commandCenter>>["funding"]>;
+
+function FundingSection({ f }: { f: FundingView }) {
+  const rows: [string, string][] = [
+    ["CJ wallet", f.walletCents === null ? "Not read yet" : `${$(f.walletCents)} (checked ${ago(f.checkedAt)})`],
+    ["Supplier payments due", $(f.owedCents)],
+    ["Payments not confirmed yet", $(f.unknownCents)],
+    ["Held for open checkouts", $(f.reservationsCents)],
+    ["Reserve you keep", $(f.reserveCents)],
+    ["Average spend a day (7 / 14 / 30 days)", `${$(f.avg.d7)} / ${$(f.avg.d14)} / ${$(f.avg.d30)}`],
+  ];
+  const low = f.usableCents !== null && f.usableCents < 0;
+  return (
+    <section aria-labelledby="funding-h" className="space-y-3 rounded-2xl border p-4">
+      <h2 id="funding-h" className="font-extrabold">Supplier funding</h2>
+      <div className={`rounded-2xl p-4 ${low ? "bg-amber-50 ring-1 ring-amber-300" : "bg-neutral-50"}`}>
+        <p className="text-xs font-semibold text-neutral-600">Usable for new orders</p>
+        <p className="mt-1 text-3xl font-extrabold tabular-nums">{f.usableCents === null ? "Unknown" : $(f.usableCents)}</p>
+        {f.topUpToTargetCents ? <p className="mt-1 text-xs text-neutral-600">Add {$(f.topUpToTargetCents)} to reach your {$(f.targetCents)} target.</p> : null}
+      </div>
+      <dl className="grid grid-cols-2 gap-x-4 gap-y-2 text-sm">
+        {rows.map(([k, v]) => <div key={k}><dt className="text-xs text-neutral-600">{k}</dt><dd className="font-bold tabular-nums">{v}</dd></div>)}
+      </dl>
+      {f.forecast ? (
+        <ul className="space-y-1 text-sm">
+          {f.scenarios.map((s) => <li key={s.label} className="flex justify-between gap-3"><span>{s.label}</span><span className="font-bold tabular-nums">{s.days === null ? "—" : `${s.days} day${s.days === 1 ? "" : "s"}`}</span></li>)}
+        </ul>
+      ) : null}
+      <p className="text-xs text-neutral-500">{f.forecastNote}</p>
+      <a href={f.topUpUrl} target="_blank" rel="noreferrer" className="inline-flex min-h-11 items-center rounded-full bg-neutral-900 px-5 text-sm font-extrabold text-white">Open CJ wallet</a>
+      <p className="text-xs text-neutral-500">CJ has no way for SMASH to add money for you, so top-ups are done in CJ.</p>
     </section>
   );
 }

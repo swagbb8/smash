@@ -66,7 +66,8 @@ export async function POST(req: Request) {
       discounts,
       ...stripeTaxParams(prepared),
       // cart: lets the payment webhook empty the purchased lines from this visitor's cart.
-      metadata: { brand: brand.name, ...(vid ? { cart: vid } : {}) },
+      // smash_checkout: the permanent checkout attempt id, so a session whose response was lost can be found again.
+      metadata: { brand: brand.name, smash_checkout: key, ...(vid ? { cart: vid } : {}) },
     };
     const create = () => withIdempotencyRetry(() => stripe.checkout.sessions.create(params, { idempotencyKey: `checkout-${key}` }));
     let session: Awaited<ReturnType<typeof create>>;

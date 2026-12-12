@@ -10,7 +10,7 @@ import { stripeMode, getStripe } from "@/lib/payments/stripe";
 import { checkPassword } from "@/lib/admin/auth";
 import { randomUUID } from "node:crypto";
 import type { PayoutFrequency } from "@prisma/client";
-import { getPayoutSettings, recordManualDistribution } from "@/lib/finance/payouts";
+import { authorizationSnapshot, getPayoutSettings, recordManualDistribution, type StripePayoutApi } from "@/lib/finance/payouts";
 import { postEntry, walletTopUpEntry } from "@/lib/finance/ledger";
 import { ledgerStripe } from "@/lib/finance/sweep";
 
@@ -39,7 +39,8 @@ export async function supplierPaymentsAction(fd: FormData) {
   await requireAdmin();
   const autoPay = fd.get("autoPay") === "1";
   const reserve = Math.round(Math.min(10_000, Math.max(0, Number(fd.get("reserve") ?? 20))) * 100);
-  await db.automationSettings.upsert({ where: { id: "singleton" }, update: { autoPaySupplierOrders: autoPay, supplierReserveCents: reserve }, create: { autoPaySupplierOrders: autoPay, supplierReserveCents: reserve } });
+  const target = Math.round(Math.min(100_000, Math.max(0, Number(fd.get("target") ?? 0))) * 100);
+  await db.automationSettings.upsert({ where: { id: "singleton" }, update: { autoPaySupplierOrders: autoPay, supplierReserveCents: reserve, walletTargetCents: target }, create: { autoPaySupplierOrders: autoPay, supplierReserveCents: reserve, walletTargetCents: target } });
   await audit("settings.supplier-payments", { autoPaySupplierOrders: autoPay, supplierReserveCents: reserve });
   revalidatePath("/admin/command");
   redirect("/admin/command?msg=" + encodeURIComponent(autoPay ? "Auto-pay is on" : "Auto-pay is off"));
@@ -81,7 +82,18 @@ export async function payoutSettingsAction(fd: FormData) {
   if (!Number.isInteger(pct) || pct < 0 || pct > 100) back("Share must be 0 to 100%.");
   const freq = String(fd.get("frequency")) as PayoutFrequency;
   if (!["DAILY", "WEEKLY", "MONTHLY"].includes(freq)) back("Pick how often.");
-  const data = { frequency: freq, minPayoutCents: min!, maxPayoutCents: max!, minRetainedCents: keep!, monthlyOperatingCents: running!, distributePct: pct, enabled: enable, authorizedAt: enable ? (current.authorizedAt ?? new Date()) : null };
+  const goesTo = fd.get("goesTo") === "PERSONAL" ? "PERSONAL" as const : "BUSINESS_BANK" as const;
+  const label = (k: string) => { const v = String(fd.get(k) ?? "").trim().slice(0, 60); return /\d{5,}/.test(v) ? null : v || null; }; // labels only, never account numbers
+  // Authorizing records which mode, Stripe account and bank it applies to; a later change to any of them stops payouts.
+  let snapshot = {};
+  if (enable && !current.authorizedAt) {
+    const controls = await db.controlSettings.findUnique({ where: { id: "singleton" } });
+    const s = ledgerStripe({ liveCheckoutEnabled: !!controls?.liveCheckoutEnabled });
+    if (!s) back("Connect Stripe before authorizing payouts.");
+    snapshot = await authorizationSnapshot(s!.stripe as unknown as StripePayoutApi, s!.mode).catch(() => null) ?? back("Could not read your Stripe account. Nothing changed.");
+  }
+  const off = enable ? {} : { authorizedMode: null, authorizedAccountId: null, authorizedDestination: null };
+  const data = { frequency: freq, minPayoutCents: min!, maxPayoutCents: max!, minRetainedCents: keep!, monthlyOperatingCents: running!, distributePct: pct, enabled: enable, authorizedAt: enable ? (current.authorizedAt ?? new Date()) : null, stripePayoutGoesTo: goesTo, businessBankLabel: label("businessLabel"), personalAccountLabel: label("personalLabel"), ...snapshot, ...off };
   await db.payoutSettings.update({ where: { id: "singleton" }, data });
   await audit("settings.payouts", { ...data, authorizedAt: data.authorizedAt?.toISOString() ?? null });
   revalidatePath("/admin/command");
@@ -96,8 +108,9 @@ export async function manualDistributionAction(fd: FormData) {
   if (!amount) back("Enter the amount you moved.");
   const controls = await db.controlSettings.findUnique({ where: { id: "singleton" } });
   const mode = ledgerStripe({ liveCheckoutEnabled: !!controls?.liveCheckoutEnabled })?.mode ?? "TEST";
-  await recordManualDistribution(db, mode, amount!);
-  await audit("owner.distribution", { amountCents: amount, mode });
+  const kind = fd.get("kind") === "withdrawal" ? "withdrawal" : "distribution";
+  await recordManualDistribution(db, mode, amount!, new Date(), kind);
+  await audit("owner.distribution", { amountCents: amount, mode, kind });
   revalidatePath("/admin/command");
   back(`Recorded $${(amount! / 100).toFixed(2)} paid to you.`);
 }

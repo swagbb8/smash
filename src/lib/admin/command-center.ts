@@ -4,6 +4,7 @@ import { stripeMode } from "../payments/stripe";
 import { ledgerStripe, stripeFigures } from "../finance/sweep";
 import { ownerEarnings } from "../finance/earnings";
 import { getPayoutSettings, payoutPreview, type PayoutAccount } from "../finance/payouts";
+import { supplierFunding } from "../finance/wallet-forecast";
 import { getAutomationSettings } from "../automation/limits";
 import { CJ_WALLET_URL } from "../automation/supplier-payments";
 
@@ -50,8 +51,10 @@ export async function commandCenter(db: PrismaClient, now = new Date()) {
 
   const money = await moneyPanel(db, { liveCheckoutEnabled: !!controls?.liveCheckoutEnabled }, now);
 
+  const funding = await supplierFunding(db, "cj", now);
   return {
     money,
+    funding,
     killed: !!controls?.emergencyShutdown,
     liveCheckout: !!controls?.liveCheckoutEnabled,
     supplierOrders: !!controls?.supplierOrdersEnabled,
@@ -86,7 +89,8 @@ export async function moneyPanel(db: PrismaClient, controls: { liveCheckoutEnabl
   const figures = s ? await stripeFigures(s.stripe) : null;
   const account: PayoutAccount | null = s ? await s.stripe.accounts.retrieveCurrent().then((a) => a as PayoutAccount).catch(() => null) : null;
   const earnings = await ownerEarnings(db, mode, figures, settings, now);
-  const preview = await payoutPreview(db, earnings, settings, account, now);
+  const killed = !!(await db.controlSettings.findUnique({ where: { id: "singleton" }, select: { emergencyShutdown: true } }))?.emergencyShutdown;
+  const preview = await payoutPreview(db, earnings, settings, account, now, { emergencyShutdown: killed });
   const [sync, checkoutHolds, payouts] = await Promise.all([
     db.ledgerSyncState.findUnique({ where: { key: `stripe:${mode}` } }),
     db.checkoutReservation.aggregate({ where: { status: "ACTIVE" }, _sum: { supplierCostCents: true, shippingCents: true }, _count: { _all: true } }),

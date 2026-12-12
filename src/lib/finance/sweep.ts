@@ -4,7 +4,10 @@ import { getStripe, stripeMode } from "../payments/stripe";
 import { sweepCheckoutReservations } from "../payments/checkout-reservations";
 import { syncStripeLedger, type StripeLedgerClient } from "./stripe-sync";
 import { ownerEarnings, type StripeFigures } from "./earnings";
-import { getPayoutSettings, refreshOwnerPayouts, runScheduledPayout, type StripePayoutApi } from "./payouts";
+import { executeOwnerPayout, getPayoutSettings, reconcileOwnerPayouts, type StripePayoutApi } from "./payouts";
+import { refreshSupplierWallets } from "../automation/supplier-payments";
+import { getActiveAdapters } from "../runtime";
+import { warnWalletRunway } from "./wallet-forecast";
 import type { ControlState } from "../commerce/controls";
 
 const SYNC_EVERY_MS = 30 * 60_000;
@@ -34,16 +37,22 @@ export async function runFinanceSweep(db: PrismaClient, controls: ControlState, 
   const s = ledgerStripe(controls);
   const out: Record<string, unknown> = {};
   out.reservations = await sweepCheckoutReservations(db, s?.stripe ?? null, now);
+  out.walletRunwayDays = await warnWalletRunway(db, now).catch(() => null);
   if (!s) return out;
   const state = await db.ledgerSyncState.findUnique({ where: { key: `stripe:${s.mode}` } });
   if (!state?.syncedAt || state.resumeAfter || now.getTime() - state.syncedAt.getTime() > SYNC_EVERY_MS) {
     out.ledger = await syncStripeLedger(db, s.stripe as unknown as StripeLedgerClient, s.mode, { now, maxPages: 10 });
   }
-  out.payouts = await refreshOwnerPayouts(db, s.stripe as unknown as StripePayoutApi, now);
+  // Read-only follow-up always runs, even when payouts are off or paused.
+  out.payouts = await reconcileOwnerPayouts(db, s.stripe as unknown as StripePayoutApi, now);
   const settings = await getPayoutSettings(db);
   if (settings.enabled && settings.authorizedAt && !controls.emergencyShutdown) {
-    const e = await ownerEarnings(db, s.mode, await stripeFigures(s.stripe), settings, now);
-    out.ownerPayout = await runScheduledPayout(db, s.stripe as unknown as StripePayoutApi, e, settings, now);
+    const mode = s.mode;
+    out.ownerPayout = await executeOwnerPayout(db, s.stripe as unknown as StripePayoutApi, {
+      mode, emergencyShutdown: controls.emergencyShutdown, now,
+      // Worked out at the moment of paying, from fresh Stripe figures and refreshed wallets.
+      earnings: async () => ownerEarnings(db, mode, await stripeFigures(s.stripe), await getPayoutSettings(db), new Date(), { refreshWallets: async () => refreshSupplierWallets(db, await getActiveAdapters(db)) }),
+    });
   }
   return out;
 }

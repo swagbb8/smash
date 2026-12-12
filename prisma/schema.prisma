@@ -1061,6 +1061,7 @@ model AutomationSettings {
   autoPaySupplierOrders       Boolean  @default(false) // pay supplier orders from the supplier wallet automatically
   supplierReserveCents        Int      @default(2000) // keep at least this much in the supplier wallet
   walletMaxAgeMinutes         Int      @default(15) // an older wallet balance is refreshed before checkout relies on it
+  walletTargetCents           Int      @default(0) // owner's preferred CJ wallet level; 0 = reserve plus 14 days of spending
   updatedAt                   DateTime @updatedAt
 }
 
@@ -1339,6 +1340,8 @@ model JournalEntry {
   occurredAt           DateTime
   memo                 String
   orderId              String?
+  externalRef          String? // Stripe payment intent, used to match the order later
+  category             String? // Stripe reporting category
   availableOn          DateTime? // Stripe: when a pending amount becomes available
   availabilityPostedAt DateTime? // when the pending-to-available transfer was booked
   createdAt            DateTime      @default(now())
@@ -1370,7 +1373,8 @@ model LedgerSyncState {
   reconciledAt       DateTime?
   diffPendingCents   Int?
   diffAvailableCents Int?
-  unmatched          Int       @default(0) // transactions booked to suspense for review
+  unmatched          Int       @default(0) // open review items
+  missingOrders      Int       @default(0) // paid orders with no booked Stripe charge
   updatedAt          DateTime  @updatedAt
 }
 
@@ -1382,16 +1386,41 @@ enum PayoutFrequency {
 
 /// Owner payout rules. Nothing pays out until the owner authorizes it.
 model PayoutSettings {
-  id                    String          @id @default("singleton")
-  enabled               Boolean         @default(false)
-  frequency             PayoutFrequency @default(WEEKLY)
-  minPayoutCents        Int             @default(2500)
-  maxPayoutCents        Int             @default(50000)
-  minRetainedCents      Int             @default(10000) // operating capital that always stays in the business
-  distributePct         Int             @default(50) // share of eligible earnings paid to the owner; the rest is retained
-  monthlyOperatingCents Int             @default(0) // known monthly costs (hosting, subscriptions) held back
+  id                    String                @id @default("singleton")
+  enabled               Boolean               @default(false)
+  frequency             PayoutFrequency       @default(WEEKLY)
+  minPayoutCents        Int                   @default(2500)
+  maxPayoutCents        Int                   @default(50000)
+  minRetainedCents      Int                   @default(10000) // operating capital that always stays in the business
+  distributePct         Int                   @default(50) // share of eligible earnings paid to the owner; the rest is retained
+  monthlyOperatingCents Int                   @default(0) // known monthly costs (hosting, subscriptions) held back
   authorizedAt          DateTime?
-  updatedAt             DateTime        @updatedAt
+  authorizedMode        LedgerMode? // TEST or LIVE at authorization; payouts stop if the mode changes
+  authorizedAccountId   String? // Stripe account id at authorization
+  authorizedDestination String? // Stripe bank account id payouts went to (pinned on first payout if unknown)
+  stripePayoutGoesTo    PayoutDestinationKind @default(BUSINESS_BANK)
+  businessBankLabel     String? // owner's own label, e.g. "Chase business ending 1234" (never a full number)
+  personalAccountLabel  String?
+  updatedAt             DateTime              @updatedAt
+}
+
+enum PayoutDestinationKind {
+  BUSINESS_BANK // a Stripe payout is a transfer to the business bank, not money paid to the owner
+  PERSONAL // the bank on the Stripe account is the owner's personal account, so a payout is a distribution
+}
+
+/// Ledger items that could not be classified with confidence. Earnings stay unverified while any is open.
+model LedgerReviewItem {
+  id          String     @id @default(cuid())
+  mode        LedgerMode
+  externalId  String
+  reason      String
+  amountCents Int
+  currency    String
+  createdAt   DateTime   @default(now())
+  resolvedAt  DateTime?
+
+  @@unique([mode, externalId])
 }
 
 enum OwnerPayoutKind {
@@ -1409,15 +1438,18 @@ enum OwnerPayoutStatus {
 }
 
 model OwnerPayout {
-  id             String            @id @default(cuid())
-  mode           LedgerMode
-  kind           OwnerPayoutKind
-  amountCents    Int
-  status         OwnerPayoutStatus @default(REQUESTED)
-  idempotencyKey String            @unique
-  stripePayoutId String?           @unique
-  arrivalDate    DateTime?
-  failureMessage String?
-  createdAt      DateTime          @default(now())
-  updatedAt      DateTime          @updatedAt
+  id              String                @id @default(cuid())
+  mode            LedgerMode
+  kind            OwnerPayoutKind
+  amountCents     Int
+  status          OwnerPayoutStatus     @default(REQUESTED)
+  idempotencyKey  String                @unique
+  stripePayoutId  String?               @unique
+  arrivalDate     DateTime?
+  failureMessage  String?
+  destinationKind PayoutDestinationKind @default(BUSINESS_BANK)
+  ledgerPostedAt  DateTime? // set once everything this payout needs in the books is booked
+  reversedAt      DateTime? // a paid payout later failed; the reversal is booked, the original is kept
+  createdAt       DateTime              @default(now())
+  updatedAt       DateTime              @updatedAt
 }

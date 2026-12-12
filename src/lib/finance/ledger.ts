@@ -16,6 +16,7 @@ export const ACCOUNTS = {
   refunds: { name: "Refunds to customers", normal: "debit" },
   sales_tax_payable: { name: "Sales tax payable", normal: "credit" },
   refund_liabilities: { name: "Refunds owed", normal: "credit" },
+  unmatched_receipts: { name: "Customer payments not yet matched to an order", normal: "credit" },
   cogs: { name: "Cost of goods sold", normal: "debit" },
   shipping_expense: { name: "Shipping", normal: "debit" },
   processing_fees: { name: "Payment processing fees", normal: "debit" },
@@ -23,11 +24,12 @@ export const ACCOUNTS = {
   disputes: { name: "Disputes", normal: "debit" },
   owner_contributions: { name: "Owner contributions", normal: "credit" },
   owner_distributions: { name: "Owner distributions", normal: "debit" },
+  owner_withdrawals: { name: "Owner withdrawals", normal: "debit" },
 } as const satisfies Record<string, { name: string; normal: Normal }>;
 export type Account = keyof typeof ACCOUNTS;
 
 export type Line = { account: Account; debit?: number; credit?: number };
-export type EntryInput = { mode: LedgerMode; source: string; externalId: string; occurredAt: Date; memo: string; orderId?: string | null; availableOn?: Date | null; lines: Line[] };
+export type EntryInput = { mode: LedgerMode; source: string; externalId: string; occurredAt: Date; memo: string; orderId?: string | null; availableOn?: Date | null; externalRef?: string | null; category?: string | null; lines: Line[] };
 export type PostResult = { status: "posted"; id: string } | { status: "duplicate" };
 
 type Db = Pick<PrismaClient, "journalEntry">;
@@ -51,11 +53,13 @@ export function validateEntry(e: EntryInput) {
 
 export async function postEntry(db: Db, e: EntryInput): Promise<PostResult> {
   const lines = validateEntry(e);
+  // Checked first so this is safe inside a transaction (a unique violation would abort it); the catch covers races.
+  if (await db.journalEntry.findUnique({ where: { mode_source_externalId: { mode: e.mode, source: e.source, externalId: e.externalId } }, select: { id: true } })) return { status: "duplicate" };
   try {
     const row = await db.journalEntry.create({
       data: {
         mode: e.mode, source: e.source, externalId: e.externalId, occurredAt: e.occurredAt, memo: e.memo.slice(0, 300),
-        orderId: e.orderId ?? null, availableOn: e.availableOn ?? null,
+        orderId: e.orderId ?? null, availableOn: e.availableOn ?? null, externalRef: e.externalRef ?? null, category: e.category ?? null,
         lines: { create: lines.map((l) => ({ account: l.account, debitCents: l.debit ?? 0, creditCents: l.credit ?? 0 })) },
       },
       select: { id: true },

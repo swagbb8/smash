@@ -1,4 +1,5 @@
 import { recordStripeFee } from "../finance/profit";
+import { raiseOwnerAlert } from "../email/owner-alerts";
 import { convertReservations, holdForDelayedPayment, releaseReservations } from "./checkout-reservations";
 import type { Prisma, PrismaClient } from "@prisma/client";
 import type Stripe from "stripe";
@@ -112,9 +113,14 @@ async function apply(db: PrismaClient, event: Stripe.Event, deps: StripeEventDep
       await holdForDelayedPayment(db, session.id);
       return { status: "IGNORED", detail: `payment_status ${session.payment_status}` };
     }
-    await convertReservations(db, session.id);
     const res = await markOrderPaid(db, session);
-    if (!res) return { status: "IGNORED", detail: "no order for this checkout session" };
+    if (!res) {
+      // Money taken but no order: the supplier funds stay held and the owner is told.
+      await raiseOwnerAlert(db, { kind: "order.failed", dedupeKey: `paid-no-order:${session.id}`, subject: "A payment came in with no order", message: `Stripe checkout ${session.id} was paid but SMASH has no order for it. Refund it in Stripe or create the order by hand.` });
+      return { status: "IGNORED", detail: "no order for this checkout session" };
+    }
+    // Only now that the order carries the supplier obligation is the checkout hold converted.
+    await convertReservations(db, session.id);
     if (res.changed) await emptyPurchasedCartLines(db, session, res.orderId);
     // Re-read so a retry after a failed fulfilment still submits; submission is idempotent per supplier.
     const order = await db.order.findUniqueOrThrow({ where: { id: res.orderId }, select: { status: true } });

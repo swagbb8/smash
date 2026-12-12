@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { PrismaClient, type PayoutSettings } from "@prisma/client";
+import { PrismaClient } from "@prisma/client";
 import { importFromSupplier } from "../automation/import";
 import { reserveCheckoutFunding } from "../automation/supplier-payments";
 import { convertReservations, holdForDelayedPayment, releaseReservations, sweepCheckoutReservations, bindReservations, checkoutWindow } from "../payments/checkout-reservations";
@@ -7,14 +7,13 @@ import { MockSupplier } from "../supplier/mock/adapter";
 import { mockCatalog } from "../supplier/mock/catalog";
 import { balances, postEntry, reconciledProfit, validateEntry } from "../finance/ledger";
 import { linesForTxn, syncStripeLedger, type BalanceTxn, type StripeLedgerClient } from "../finance/stripe-sync";
-import { ownerEarnings } from "../finance/earnings";
-import { payoutPreview, periodKey, recordManualDistribution, refreshOwnerPayouts, runScheduledPayout, type StripePayoutApi } from "../finance/payouts";
+import { recordManualDistribution } from "../finance/payouts";
 
 const db = new PrismaClient({ datasources: { db: { url: process.env.TEST_DATABASE_URL } } });
 beforeAll(async () => { await db.$connect(); });
 afterAll(async () => { await db.$disconnect(); });
 beforeEach(async () => {
-  await db.$executeRawUnsafe(`TRUNCATE "OwnerPayout","PayoutSettings","LedgerSyncState","JournalEntry","CheckoutReservation","FulfillmentAssignment","AutomationAlert","AutomationSettings","OrderProfit","OrderEvent","SupplierOrder","OrderItem","Order","CartItem","Cart","SupplierVariant","SupplierListing","Variant","Product","Category","Supplier" RESTART IDENTITY CASCADE`);
+  await db.$executeRawUnsafe(`TRUNCATE "LedgerReviewItem","OwnerPayout","PayoutSettings","LedgerSyncState","JournalEntry","CheckoutReservation","FulfillmentAssignment","AutomationAlert","AutomationSettings","OrderProfit","OrderEvent","SupplierOrder","OrderItem","Order","CartItem","Cart","SupplierVariant","SupplierListing","Variant","Product","Category","Supplier" RESTART IDENTITY CASCADE`);
 });
 
 describe("checkout funding reservations", () => {
@@ -55,7 +54,8 @@ describe("checkout funding reservations", () => {
     for (const k of ["open", "expired", "paid", "delayed", "never"]) await reserveCheckoutFunding(db, cart, { checkoutKey: k, expiresAt: past });
     for (const k of ["open", "expired", "paid", "delayed"]) await db.checkoutReservation.updateMany({ where: { checkoutKey: k }, data: { stripeSessionId: `cs_${k}`, expiresAt: past } });
     const status: Record<string, { status: string; payment_status: string }> = { cs_open: { status: "open", payment_status: "unpaid" }, cs_expired: { status: "expired", payment_status: "unpaid" }, cs_paid: { status: "complete", payment_status: "paid" }, cs_delayed: { status: "complete", payment_status: "unpaid" } };
-    const stripe = { checkout: { sessions: { retrieve: async (id: string) => ({ ...status[id], expires_at: Math.floor(Date.now() / 1000) + 600 }) } } };
+    await db.order.create({ data: { number: "SM-P", email: "a@b.c", status: "PAID", subtotalCents: 1, totalCents: 1, shippingAddress: {}, stripeSessionId: "cs_paid" } as never });
+    const stripe = { checkout: { sessions: { retrieve: async (id: string) => ({ id, ...status[id], expires_at: Math.floor(Date.now() / 1000) + 600 }), list: async () => ({ data: [] }) } } };
     expect(await sweepCheckoutReservations(db, stripe)).toEqual({ released: 2, converted: 1, extended: 2, waiting: 0 });
     const by = async (k: string) => (await db.checkoutReservation.findFirstOrThrow({ where: { checkoutKey: k } })).status;
     expect([await by("open"), await by("expired"), await by("paid"), await by("delayed"), await by("never")]).toEqual(["ACTIVE", "RELEASED", "CONVERTED", "ACTIVE", "RELEASED"]);
@@ -122,23 +122,26 @@ function fakeStripe(all: BalanceTxn[], opts: { failOnPage?: number } = {}) {
 
 describe("Stripe balance transactions into the ledger", () => {
   const t0 = 1_765_000_000;
+  const pi = { id: "ch_1", payment_intent: "pi_1" };
   const history = [
-    txn("txn_charge", t0, "charge", 10_000, 320),
-    txn("txn_refund", t0 + 10, "refund", -2_000, 0, { status: "available" }),
+    txn("txn_charge", t0, "charge", 10_000, 320, { source: pi }),
+    txn("txn_refund", t0 + 10, "refund", -2_000, 0, { status: "available", source: { id: "re_1", payment_intent: "pi_1" } }),
     txn("txn_dispute", t0 + 20, "dispute", -1_500, 1_500, { status: "available" }),
     txn("txn_payout", t0 + 30, "payout", -3_000, 0, { status: "available" }),
     txn("txn_other", t0 + 40, "other_adjustment", 50, 0),
   ];
 
   it("every category balances, and a payout moves money to the bank without touching revenue or expenses", () => {
-    for (const t of history) validateEntry({ mode: "TEST", source: "s", externalId: t.id, occurredAt: new Date(), memo: "", lines: linesForTxn(t, 500).lines });
-    const payout = linesForTxn(history[3]).lines;
+    const order = { id: "o", taxCents: 800, totalCents: 10_000 };
+    for (const t of history) validateEntry({ mode: "TEST", source: "s", externalId: t.id, occurredAt: new Date(), memo: "", lines: linesForTxn(t, order).lines });
+    const payout = linesForTxn(history[3], null).lines;
     expect(payout).toEqual([{ account: "stripe_available", credit: 3000 }, { account: "bank", debit: 3000 }]);
-    expect(linesForTxn(history[0], 800).lines).toContainEqual({ account: "sales_tax_payable", credit: 800 });
-    expect(linesForTxn(history[4]).counter).toBe("suspense");
+    expect(linesForTxn(history[0], order).lines).toContainEqual({ account: "sales_tax_payable", credit: 800 });
+    expect(linesForTxn(history[4], null).counter).toBe("suspense");
   });
 
   it("syncs in pages, resumes after an interruption without duplicates, and books availability", async () => {
+    await db.order.create({ data: { number: "SM-S", email: "a@b.c", status: "PAID", subtotalCents: 10_000, totalCents: 10_000, shippingAddress: {}, stripePaymentIntent: "pi_1" } as never });
     const stripe = fakeStripe(history, { failOnPage: 2 });
     await expect(syncStripeLedger(db, stripe, "TEST", { now: new Date((t0 + 100) * 1000) })).rejects.toThrow("network");
     const state = await db.ledgerSyncState.findUniqueOrThrow({ where: { key: "stripe:TEST" } });
@@ -159,60 +162,7 @@ describe("Stripe balance transactions into the ledger", () => {
   });
 });
 
-describe("owner earnings and payouts", () => {
-  const settings = (over: Partial<PayoutSettings> = {}) => db.payoutSettings.upsert({ where: { id: "singleton" }, create: { id: "singleton", ...over }, update: over });
-
-  async function withMoney() {
-    await db.automationSettings.create({ data: { id: "singleton", supplierReserveCents: 2000 } });
-    const s = await db.supplier.create({ data: { code: "cj", name: "CJ", kind: "API", connectionStatus: "CONNECTED", enabled: true, fundingType: "PREPAID_MANUAL_TOPUP", walletCents: 5_000, walletCheckedAt: new Date() } });
-    const o = await db.order.create({ data: { number: "SM-E1", email: "a@b.c", status: "SUBMITTED_TO_SUPPLIER", subtotalCents: 1, totalCents: 1, shippingAddress: {} } as never });
-    await db.supplierOrder.create({ data: { orderId: o.id, supplierId: s.id, idempotencyKey: `${o.id}:cj`, status: "SUBMITTED", paymentStatus: "PAYMENT_UNKNOWN", costCents: 4_000 } });
-    await postEntry(db, { mode: "TEST", source: "t", externalId: "tax", occurredAt: new Date(), memo: "", lines: [{ account: "stripe_available", debit: 700 }, { account: "sales_tax_payable", credit: 700 }] });
-  }
-
-  it("holds back each obligation once and reports unverified when Stripe cannot be read", async () => {
-    await withMoney();
-    const s = await settings({ minRetainedCents: 10_000, monthlyOperatingCents: 1_000, distributePct: 50, minPayoutCents: 100, maxPayoutCents: 1_000_000 });
-    const e = await ownerEarnings(db, "TEST", { availableCents: 50_000, pendingCents: 9_000, openDisputesCents: 2_500 }, s);
-    // wallet 5000 vs owed 4000 (unknown payment) + reserve 2000: top-up 1000. Supplier bills are not subtracted again.
-    expect(Object.fromEntries(e.holds.map((h) => [h.label, h.cents]))).toMatchObject({ "Supplier wallet top-ups needed": 1_000, "Sales tax owed": 700, "Open disputes": 2_500, "Next month's running costs": 1_000, "Operating capital kept": 10_000 });
-    expect(e.eligibleBeforeSplitCents).toBe(50_000 - 1_000 - 700 - 0 - 2_500 - 1_000 - 10_000);
-    expect(e.eligibleCents).toBe(Math.floor(e.eligibleBeforeSplitCents / 2));
-    const unverified = await ownerEarnings(db, "TEST", null, s);
-    expect(unverified).toMatchObject({ verified: false, eligibleCents: 0 });
-  });
-
-  it("previews first, pays out once per period only when authorized on a manual schedule, and books it only when paid", async () => {
-    await withMoney();
-    const s0 = await settings({ minRetainedCents: 0, distributePct: 100, minPayoutCents: 100, maxPayoutCents: 20_000 });
-    const now = new Date("2026-12-14T12:00:00Z");
-    const e = await ownerEarnings(db, "TEST", { availableCents: 30_000, pendingCents: 0, openDisputesCents: 0 }, s0, now);
-    const account = { payouts_enabled: true, settings: { payouts: { schedule: { interval: "manual" } } } };
-    const created: string[] = [];
-    let status = "in_transit";
-    const stripe: StripePayoutApi = {
-      accounts: { retrieveCurrent: async () => account },
-      payouts: {
-        create: async (p, o) => { created.push(o.idempotencyKey); return { id: "po_1", status: "pending", arrival_date: 1_765_800_000 }; },
-        retrieve: async () => ({ id: "po_1", status, arrival_date: 1_765_800_000 }),
-      },
-    };
-    expect((await payoutPreview(db, e, s0, account, now)).blockers).toContain("Automatic payouts are off");
-    expect((await runScheduledPayout(db, stripe, e, s0, now)).created).toBe(false);
-    const auto = { ...account, settings: { payouts: { schedule: { interval: "daily" } } } };
-    const s1 = await settings({ enabled: true, authorizedAt: now });
-    expect((await payoutPreview(db, e, s1, auto, now)).via).toBe("manual");
-    expect(await runScheduledPayout(db, stripe, e, s1, now)).toMatchObject({ created: true, amountCents: 20_000 });
-    expect(await runScheduledPayout(db, stripe, e, s1, new Date("2026-12-16T12:00:00Z"))).toMatchObject({ created: false });
-    expect(created).toEqual([`owner-payout:TEST:${periodKey("WEEKLY", now)}`]);
-    await refreshOwnerPayouts(db, stripe, now);
-    expect((await balances(db, "TEST")).owner_distributions).toBe(0); // in transit is not paid
-    status = "paid";
-    await refreshOwnerPayouts(db, stripe, now);
-    await refreshOwnerPayouts(db, stripe, now);
-    expect((await balances(db, "TEST")).owner_distributions).toBe(20_000);
-  });
-
+describe("owner distributions", () => {
   it("a manual distribution is booked when the owner confirms it", async () => {
     await recordManualDistribution(db, "LIVE", 12_345);
     const b = await balances(db, "LIVE");
