@@ -19,6 +19,7 @@ new paid services, SMASH Drink Lab stays deferred, foods/drinks/supplements stay
 - On the Free plan Netlify pauses every site on the team once credits run out, so keep preview traffic light.
 
 ## Done
+- 2026-12-12: Lean run: 7-minute CJ category sweep (+153 live, 4,747 total), kits rebuilt (10 live). Backlog tidied (deck modes, search suggestions and gift guide were already done).
 - 2026-12-10: Children's products (title or supplier category) are held under a CPSIA rule until the owner has a Children's Product Certificate (111 held). Title clean-up for wholesale filler; title-less products skipped and hidden.
 - 2026-12-10: Home hero is a live Smash or Pass preview (plays when on screen) with an honest new-in-24h count; gift guide at /gifts (live shelves, honest shipping note, seasonal home banner).
 - 2026-12-10: Share my smashes (Saved page button, phone share sheet, /picks/<code> page with Swipe your own).
@@ -35,15 +36,11 @@ new paid services, SMASH Drink Lab stays deferred, foods/drinks/supplements stay
 - [x] 2026-12-09 Free-shipping progress bar in the cart; supplier title cleanup (95 titles fixed); CJ category imports
 
 ## Next
-- [ ] Deck modes: Under $25 deck, one deck per department, Kits deck; pick from chips above the deck
-- [ ] Instant search suggestions in the header search (top matches with photos as you type)
-- [ ] More CJ category sweeps (pages 2-5 of each kit category in /tmp/cjcat-kw.txt style lists) so every kit fills; rebuild kits
+- [ ] (ongoing, daily) More CJ category sweeps (pages 2-5 of each kit category in /tmp/cjcat-kw.txt style lists) so every kit fills; rebuild kits
 - [ ] Needs Ash's OK first (they change prices): kit bundle savings, buy-2-save offers. Real discounts only, each one kept above the minimum profit. (Daily spin approved and done.)
-- [ ] Instant search suggestions while typing (top matches with photos)
 - [ ] Kit savings: a small bundle discount at checkout when a whole kit is in the cart, only where every item keeps the minimum profit
 - [ ] Category pages: department photo banner and sub-category chips
 - [ ] "Complete the kit" suggestions in the cart
-- [ ] Seasonal and gift kits (holiday gifts, gifts under $25, Valentine's)
 - [ ] Faster images on phones (sizes, lazy loading, image optimisation) and a mobile performance pass
 - [ ] SEO: sitemap, product structured data, share previews per product
 - [ ] Accessibility and mobile polish pass
