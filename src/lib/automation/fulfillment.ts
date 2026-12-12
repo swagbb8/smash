@@ -383,6 +383,9 @@ export async function submitOrderToSuppliers(
       });
       // The supplier has accepted the order, so record it first. The order move is best effort and never undoes this row.
       await db.$transaction(async (tx) => {
+        // For a card-billed order the status change and the booked charge happen under the spending lock, so another
+        // worker checking business money never sees this order as neither in flight nor charged.
+        if (cardBilled) await lockSpend(tx);
         await tx.supplierOrder.update({
           where: { id: so.id },
           data: {

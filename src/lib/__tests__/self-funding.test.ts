@@ -60,11 +60,11 @@ describe("self-funding: card-billed suppliers are paid only with business money 
     expect((await businessFunds(db, "TEST")).availableCents).toBe(500);
   });
 
-  it("two orders at once with money for one: one goes out, the other waits", async () => {
+  it("six orders at once with money for one: one goes out, the rest wait", async () => {
     const { v, cost, adapters, mock } = await store("SELF_FUNDING");
-    const [a, b] = [await paid(v.id), await paid(v.id)];
+    const orders = [await paid(v.id), await paid(v.id), await paid(v.id), await paid(v.id), await paid(v.id), await paid(v.id)];
     await payout(cost + Math.floor(cost / 2));
-    await Promise.all([submitOrderToSuppliers(db, a.id, adapters, controls), submitOrderToSuppliers(db, b.id, adapters, controls)]);
+    await Promise.all(orders.map((o) => submitOrderToSuppliers(db, o.id, adapters, controls)));
     expect(mock.submitted.size).toBe(1);
   });
 
