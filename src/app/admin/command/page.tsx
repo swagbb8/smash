@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { db } from "@/lib/db";
 import { commandCenter, LINKS } from "@/lib/admin/command-center";
-import { manualDistributionAction, masterPauseAction, payoutSettingsAction, supplierPaymentsAction, testAllAction, walletTopUpAction } from "./actions";
+import { bankOpeningAction, fundingModeAction, manualDistributionAction, masterPauseAction, payoutSettingsAction, supplierPaymentsAction, testAllAction, walletTopUpAction } from "./actions";
 
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "Command center", robots: { index: false } };
@@ -70,6 +70,7 @@ export default async function CommandPage({ searchParams }: { searchParams: Prom
         <Tile label="Database" value={`${dbPct}% full`} sub={`${Math.round(c.dbBytes / 1048576)} MB of 1 GB free plan`} tone={dbPct > 75 ? "warn" : "plain"} />
       </section>
 
+      <FundingModeSection b={c.business} />
       <MoneySection m={c.money} />
       {c.funding ? <FundingSection f={c.funding} /> : null}
 
@@ -132,6 +133,12 @@ function MoneySection({ m }: { m: Money }) {
     ["Money the business keeps", $(e.requiredCapitalCents)],
     ["Owed (bills, tax, disputes)", $(e.liabilitiesCents)],
     ["Already paid to you", $(e.distributedCents)],
+    ["Sales (books)", $(e.books.salesCents)],
+    ["Supplier costs", $(e.books.supplierCostsCents)],
+    ["Shipping", $(e.books.shippingCents)],
+    ["Payment fees", $(e.books.feesCents)],
+    ["Sales tax owed", $(e.books.taxOwedCents)],
+    ["Refunds and disputes", $(e.books.refundsCents + e.books.disputesCents)],
   ];
   const p = m.preview;
   const s = m.settings;
@@ -232,6 +239,53 @@ function FundingSection({ f }: { f: FundingView }) {
       <p className="text-xs text-neutral-500">{f.forecastNote}</p>
       <a href={f.topUpUrl} target="_blank" rel="noreferrer" className="inline-flex min-h-11 items-center rounded-full bg-neutral-900 px-5 text-sm font-extrabold text-white">Open CJ wallet</a>
       <p className="text-xs text-neutral-500">CJ has no way for SMASH to add money for you, so top-ups are done in CJ.</p>
+    </section>
+  );
+}
+
+type BusinessView = Awaited<ReturnType<typeof commandCenter>>["business"];
+const MODES = [
+  { id: "SELF_FUNDING", title: "Self-funding (recommended)", text: "Card-billed suppliers are paid only with business money already in: sales Stripe has paid out to your business bank. If there isn't enough yet, orders wait (usually 2 business days) and go out by themselves. Never your personal money." },
+  { id: "FUNDED_AUTOMATIC", title: "Funded automatic", text: "Like self-funding, plus an operating float you approve, so orders go out right away and settled sales refill it." },
+  { id: "MANUAL", title: "Manual", text: "Every supplier order and payment waits for your approval." },
+] as const;
+
+function FundingModeSection({ b }: { b: BusinessView }) {
+  const f = b.funds;
+  return (
+    <section aria-labelledby="mode-h" className="space-y-3 rounded-2xl border p-4">
+      <h2 id="mode-h" className="font-extrabold">How suppliers get paid</h2>
+      <div className="rounded-2xl bg-neutral-50 p-4">
+        <p className="text-xs font-semibold text-neutral-600">Business money available for card-billed suppliers</p>
+        <p className="mt-1 text-3xl font-extrabold tabular-nums">{$(Math.max(0, f.availableCents))}</p>
+        <p className="mt-1 text-xs text-neutral-600">Business bank in the books {$(f.bankCents)}{f.floatCents ? ` + approved float ${$(f.floatCents)}` : ""} − reserve {$(f.reserveCents)}{f.inFlightCents ? ` − orders being placed ${$(f.inFlightCents)}` : ""}{f.heldCents ? ` − open checkouts ${$(f.heldCents)}` : ""}.</p>
+        {b.waiting ? <p className="mt-2 text-sm font-semibold text-amber-800">{b.waiting} order{b.waiting === 1 ? " is" : "s are"} waiting for settled sales.</p> : null}
+      </div>
+      <form action={fundingModeAction} className="space-y-2 text-sm">
+        {MODES.map((m) => (
+          <label key={m.id} className="flex gap-3 rounded-xl border p-3">
+            <input type="radio" name="mode" value={m.id} defaultChecked={b.settings.fundingMode === m.id} className="mt-1 size-5" />
+            <span><span className="font-bold">{m.title}</span><span className="mt-0.5 block text-neutral-700">{m.text}</span></span>
+          </label>
+        ))}
+        <label className="block font-semibold">Card on file at suppliers<select name="card" defaultValue={b.settings.supplierCardSource} className="mt-1 block h-11 w-full rounded-xl border px-3"><option value="BUSINESS_DEBIT">Business debit card (from the business bank)</option><option value="CREDIT_CARD">Business credit card</option><option value="ISSUING">Stripe card funded from sales (if Stripe approves Issuing)</option></select></label>
+        <label className="block font-semibold">Operating float for Funded automatic ($)<input name="float" inputMode="decimal" defaultValue={b.settings.fundedFloatCents ? (b.settings.fundedFloatCents / 100).toFixed(2) : ""} className="mt-1 block h-11 w-full rounded-xl border px-3" /></label>
+        <label className="block font-semibold">For Funded automatic, type APPROVE<input name="confirm" autoComplete="off" className="mt-1 block h-11 w-full rounded-xl border px-3" /></label>
+        <label className="block font-semibold">Admin password<input name="password" type="password" autoComplete="current-password" className="mt-1 block h-11 w-full rounded-xl border px-3" /></label>
+        <button className="min-h-11 rounded-full bg-neutral-900 px-5 font-extrabold text-white">Save</button>
+      </form>
+      {!b.hasOpening ? (
+        <details className="text-sm">
+          <summary className="cursor-pointer font-semibold">Count money already in the business bank</summary>
+          <form action={bankOpeningAction} className="mt-2 space-y-2">
+            <p className="text-neutral-700">Once only. Enter today&apos;s business bank balance so it can pay suppliers. Leave it out if that money isn&apos;t for the store.</p>
+            <label className="block font-semibold">Business bank balance ($)<input name="amount" inputMode="decimal" className="mt-1 block h-11 w-full rounded-xl border px-3" /></label>
+            <label className="block font-semibold">Admin password<input name="password" type="password" autoComplete="current-password" className="mt-1 block h-11 w-full rounded-xl border px-3" /></label>
+            <button className="min-h-11 rounded-full bg-neutral-100 px-5 font-extrabold">Record balance</button>
+          </form>
+        </details>
+      ) : null}
+      <p className="text-xs text-neutral-500">Keep Stripe paying out automatically to the business bank so sales refill it. CJ has no automatic top-up through its API, so its wallet is topped up from the business bank or business card when the forecast below says so.</p>
     </section>
   );
 }

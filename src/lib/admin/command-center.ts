@@ -5,6 +5,7 @@ import { ledgerStripe, stripeFigures } from "../finance/sweep";
 import { ownerEarnings } from "../finance/earnings";
 import { getPayoutSettings, payoutPreview, type PayoutAccount } from "../finance/payouts";
 import { supplierFunding } from "../finance/wallet-forecast";
+import { businessFunds } from "../finance/business-funds";
 import { getAutomationSettings } from "../automation/limits";
 import { CJ_WALLET_URL } from "../automation/supplier-payments";
 
@@ -52,9 +53,11 @@ export async function commandCenter(db: PrismaClient, now = new Date()) {
   const money = await moneyPanel(db, { liveCheckoutEnabled: !!controls?.liveCheckoutEnabled }, now);
 
   const funding = await supplierFunding(db, "cj", now);
+  const business = { funds: await businessFunds(db, "LIVE"), settings, hasOpening: !!(await db.journalEntry.findFirst({ where: { source: "bank:opening", mode: "LIVE" }, select: { id: true } })), waiting: await db.orderEvent.count({ where: { type: "SUPPLIER_HELD", message: { contains: "waiting for business money" }, createdAt: { gte: new Date(now.getTime() - 3 * 86_400_000) }, order: { status: "PAID" } } }) };
   return {
     money,
     funding,
+    business,
     killed: !!controls?.emergencyShutdown,
     liveCheckout: !!controls?.liveCheckoutEnabled,
     supplierOrders: !!controls?.supplierOrdersEnabled,

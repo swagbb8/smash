@@ -126,3 +126,36 @@ export async function walletTopUpAction(fd: FormData) {
   revalidatePath("/admin/command");
   back(`Recorded a $${(amount! / 100).toFixed(2)} CJ top-up.`);
 }
+
+/** How supplier purchases are funded. Funded automatic needs the float amount, the word APPROVE and the admin password. */
+export async function fundingModeAction(fd: FormData) {
+  await requireAdmin();
+  const mode = String(fd.get("mode"));
+  if (!["SELF_FUNDING", "FUNDED_AUTOMATIC", "MANUAL"].includes(mode)) back("Pick a mode.");
+  if (!checkPassword(String(fd.get("password") ?? ""))) back("Wrong password. Nothing changed.");
+  const card = ["BUSINESS_DEBIT", "CREDIT_CARD", "ISSUING"].includes(String(fd.get("card"))) ? String(fd.get("card")) : "BUSINESS_DEBIT";
+  let float = {};
+  if (mode === "FUNDED_AUTOMATIC") {
+    const cents = await parseCents(fd.get("float"));
+    if (!cents) back("Enter the operating float: the most business money SMASH may use before payments settle.");
+    if (String(fd.get("confirm") ?? "").trim().toUpperCase() !== "APPROVE") back("Type APPROVE to allow the operating float.");
+    float = { fundedFloatCents: cents!, fundedFloatApprovedAt: new Date() };
+  } else float = { fundedFloatCents: 0, fundedFloatApprovedAt: null };
+  await db.automationSettings.upsert({ where: { id: "singleton" }, update: { fundingMode: mode as never, supplierCardSource: card, ...float }, create: { fundingMode: mode as never, supplierCardSource: card, ...float } });
+  await audit("settings.funding-mode", { mode, card, ...float });
+  revalidatePath("/admin/command");
+  back(mode === "MANUAL" ? "Manual mode: every supplier order and payment now waits for you." : mode === "FUNDED_AUTOMATIC" ? "Funded automatic is on, within your float." : "Self-funding is on.");
+}
+
+/** One-time: the business bank balance today, so business money already there counts. Booked as the opening balance. */
+export async function bankOpeningAction(fd: FormData) {
+  await requireAdmin();
+  if (!checkPassword(String(fd.get("password") ?? ""))) back("Wrong password. Nothing changed.");
+  const cents = await parseCents(fd.get("amount"));
+  if (cents === null) back("Enter the business bank balance.");
+  if (await db.journalEntry.findFirst({ where: { source: "bank:opening", mode: "LIVE" } })) back("The opening balance is already recorded.");
+  if (cents! > 0) await postEntry(db, { mode: "LIVE", source: "bank:opening", externalId: "opening", occurredAt: new Date(), memo: "Business bank opening balance (entered by owner)", lines: [{ account: "bank", debit: cents! }, { account: "owner_contributions", credit: cents! }] });
+  await audit("bank.opening", { amountCents: cents });
+  revalidatePath("/admin/command");
+  back(`Recorded a business bank balance of $${(cents! / 100).toFixed(2)}.`);
+}

@@ -13,6 +13,7 @@ import { MockSupplier } from "../supplier/mock/adapter";
 import { mockCatalog } from "../supplier/mock/catalog";
 import type { ControlState } from "../commerce/controls";
 import type { SupplierAdapter, SupplierOrderStatusView } from "../supplier/types";
+import { postEntry } from "../finance/ledger";
 
 const db = new PrismaClient({ datasources: { db: { url: process.env.TEST_DATABASE_URL } } });
 beforeAll(async () => { await db.$connect(); });
@@ -91,6 +92,8 @@ describe("one spending limit for every supplier and payment method", () => {
     const mock = new MockSupplier(mockCatalog(10));
     await importFromSupplier(db, mock, { pagesPerKeyword: 1, pageSize: 10 });
     await db.supplier.update({ where: { code: "mock" }, data: { fundingType: "CARD_AUTO_BILLING" } });
+    // Plenty of business money (TEST books for the sandbox supplier), so only the spending limit decides.
+    await postEntry(db, { mode: "TEST", source: "bank:opening", externalId: "opening", occurredAt: new Date(), memo: "", lines: [{ account: "bank", debit: 10_000_000 }, { account: "owner_contributions", credit: 10_000_000 }] });
     const v = await db.variant.findFirstOrThrow({ where: { available: true, product: { published: true } }, orderBy: { id: "asc" } });
     const r = (await routeVariant(db, v.id, 1))!;
     const cardCost = r.costCents + r.shippingCents;

@@ -1,3 +1,5 @@
+import { businessFunds } from "../finance/business-funds";
+import { cardSourceAccount, postEntry, supplierPaymentEntry } from "../finance/ledger";
 import { PREPAID_FUNDING, effectiveDailyCap, lockSpend, supplierSpendToday } from "./spend-policy";
 import { Prisma, type OrderStatus, type PrismaClient } from "@prisma/client";
 import { queueDelivered, queueShipped } from "../email/events";
@@ -32,6 +34,8 @@ export interface RoutingChoice {
  * Chooses the supplier for each order line: cheapest landed cost among published,
  * in-stock listings, with a reliability weight so a flaky supplier loses ties.
  */
+const FUNDING_PENALTY: Record<string, number> = { CARD_AUTO_BILLING: 1, PREPAID_AUTOMATIC_TOPUP: 1, INVOICE_TERMS: 1, CONNECTED_ACCOUNT: 1, PREPAID_MANUAL_TOPUP: 1.03, MANUAL_PAYMENT: 1.08, UNSUPPORTED: 1.08 };
+
 export async function routeVariant(db: PrismaClient, variantId: string, quantity: number): Promise<RoutingChoice | null> {
   const svs = await db.supplierVariant.findMany({
     where: { variantId, stock: { gte: quantity }, listing: { status: "PUBLISHED" } },
@@ -50,8 +54,9 @@ export async function routeVariant(db: PrismaClient, variantId: string, quantity
         costCents: sv.costCents,
         shippingCents: sv.listing.shippingCents,
         deliveryDaysMax: sv.listing.deliveryDaysMax,
-        // lower is better: landed cost penalised by unreliability (up to +25%)
-        score: landed * (1 + (1 - rel) * 0.25),
+        // lower is better: landed cost penalised by unreliability (up to +25%) and by how much owner effort paying the
+        // supplier takes (automatic billing 0%, a wallet the owner tops up +3%, manual payment +8%)
+        score: landed * (1 + (1 - rel) * 0.25) * FUNDING_PENALTY[sv.listing.supplier.fundingType],
       };
     })
     .sort((a, b) => a.score - b.score);
@@ -117,6 +122,25 @@ async function assignLines(tx: Tx, supplierOrderId: string, supplierId: string, 
       update: { quantity: { increment: l.quantity } },
     });
   }
+}
+
+class FundsWait extends Error {
+  constructor(public readonly availableCents: number) { super("waiting for business funds"); }
+}
+const usd = (c: number) => `$${(c / 100).toFixed(2)}`;
+
+/**
+ * Card-billed suppliers are paid from business money only (business-funds.ts): settled sales already paid out to
+ * the business bank, plus an approved float in Funded automatic mode. Not enough means the order waits; it is never
+ * paid from the owner's personal money. Other suppliers are funded their own way (CJ wallet, manual payment).
+ */
+async function lockedFundsGate(tx: Tx, supplierId: string, costCents: number, excludeId?: string) {
+  const sup = await tx.supplier.findUnique({ where: { id: supplierId }, select: { fundingType: true, code: true } });
+  if (sup?.fundingType !== "CARD_AUTO_BILLING") return null;
+  const mode = sup.code === "mock" ? "TEST" as const : "LIVE" as const;
+  const f = await businessFunds(tx, mode, { excludeSupplierOrderId: excludeId });
+  if (f.availableCents < costCents) throw new FundsWait(f.availableCents);
+  return { mode, code: sup.code };
 }
 
 class StockRaceLost extends Error {
@@ -226,6 +250,12 @@ export async function submitOrderToSuppliers(
   // submissions: an order already partly with suppliers, an owner-approved order and an owner's manual
   // submission are not held here. The hard gates below still apply to all of them.
   const anyExisting = await db.supplierOrder.count({ where: { orderId } });
+  const funding = await db.automationSettings.findUnique({ where: { id: "singleton" }, select: { fundingMode: true, supplierCardSource: true } });
+  // Manual mode: every new order waits for the owner, whatever its cost.
+  if (funding?.fundingMode === "MANUAL" && !opts.manual && order.status !== "SUBMITTED_TO_SUPPLIER" && anyExisting === 0 && !(await isApproved(db, orderId))) {
+    await holdOrderForApproval(db, orderId, { hold: true, limit: "manual-mode", detail: "manual mode is on: every order waits for your approval" }, now);
+    return [{ supplierCode: "-", outcome: "SKIPPED", reason: "held for owner approval: manual mode" }];
+  }
   if (!opts.manual && order.status !== "SUBMITTED_TO_SUPPLIER" && anyExisting === 0 && !(await isApproved(db, orderId))) {
     const est = [...groups.values()].reduce((n, g) => n + g.cost, 0);
     const decision = await checkOrderLimits(db, est, now);
@@ -278,6 +308,7 @@ export async function submitOrderToSuppliers(
     // (or a webhook and a worker) cannot both submit the same supplier order.
     const inProgress = { supplierCode: g.code, outcome: "SKIPPED" as const, reason: "already submitted or in progress" };
     let so: { id: string; attempts: number };
+    let cardBilled: { mode: "TEST" | "LIVE"; code: string } | null = null;
     const onStockRace = async (e: StockRaceLost) => {
       // Another order took the last unit between routing and reservation. Hold this order for restock.
       const msg = `no in-stock supplier for ${e.sku} (last unit taken by another order)`;
@@ -290,6 +321,7 @@ export async function submitOrderToSuppliers(
       // The claim, the spend re-check, the stock reservation and the line assignments commit together.
       const claimed = await db.$transaction(async (tx) => {
         await lockedSpendGate(tx, controls, g.cost, g.supplierId, now, existing?.id);
+        cardBilled = await lockedFundsGate(tx, g.supplierId, g.cost, existing?.id);
         if (!existing) {
           const row = await tx.supplierOrder.create({
             data: { orderId, supplierId: g.supplierId, idempotencyKey, status: "PENDING", costCents: g.cost, shippingCents: g.freight },
@@ -316,6 +348,13 @@ export async function submitOrderToSuppliers(
       if (g.lines.some((l) => !l.assigned)) await markSoldOutVariants(db, g.lines.map((l) => l.item.variantId));
     } catch (e) {
       if (e instanceof StockRaceLost) { await onStockRace(e); continue; }
+      if (e instanceof FundsWait) {
+        const msg = `${g.code}: waiting for business money (${usd(e.availableCents)} available, ${usd(g.cost)} needed); it goes out automatically once settled sales reach the business bank`;
+        results.push({ supplierCode: g.code, outcome: "SKIPPED", reason: msg });
+        await recordOnce(db, orderId, "SUPPLIER_HELD", msg);
+        await raiseOwnerAlert(db, { kind: "spend.limit", dedupeKey: `funds-wait:${now.toISOString().slice(0, 10)}`, subject: "Orders are waiting for business money", message: `At least one order is waiting until settled sales are paid out to the business bank (Stripe usually pays out about 2 business days after a sale). It will go out by itself. To send orders sooner, switch to Funded automatic and approve an operating float.` }, now);
+        continue;
+      }
       if (e instanceof SpendRaceLost) {
         results.push({ supplierCode: g.code, outcome: "SKIPPED", reason: e.reason });
         await recordOnce(db, orderId, "SUPPLIER_HELD", `${g.code}: ${e.reason}`);
@@ -352,6 +391,11 @@ export async function submitOrderToSuppliers(
             ...(res.paymentRef && adapter.payOrder ? { paymentRef: res.paymentRef, paymentStatus: "UNPAID" as const } : {}),
           },
         });
+        // A card-billed supplier charges the card on file for this order: book it now, so the business money
+        // available to the next order is already reduced.
+        if (cardBilled) {
+          await postEntry(tx, { ...supplierPaymentEntry({ mode: cardBilled.mode, supplierOrderId: so.id, supplierCode: cardBilled.code, orderId, costCents: res.costCents || g.cost, shippingCents: g.freight, paidAt: now, paidFrom: cardSourceAccount(funding?.supplierCardSource ?? "BUSINESS_DEBIT") }), source: "supplier:charge", memo: `${cardBilled.code} order charged to the card on file` });
+        }
         const current = await tx.order.findUniqueOrThrow({ where: { id: orderId }, select: { status: true } });
         if (current.status === "SUBMITTED_TO_SUPPLIER" || canTransition(current.status, "SUBMITTED_TO_SUPPLIER")) {
           await transitionOrder(tx, orderId, "SUBMITTED_TO_SUPPLIER", { type: "SUBMITTED", message: `${g.code} order placed` });

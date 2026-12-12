@@ -1049,21 +1049,25 @@ model SupplierJobState {
 
 // Owner-editable automation limits (singleton). Every change is written to the audit log.
 model AutomationSettings {
-  id                          String   @id @default("singleton")
-  maxSupplierSpendPerDayCents Int      @default(10000) // $100
-  maxSpendPerOrderCents       Int      @default(5000) // $50
-  maxOrdersPerHour            Int      @default(5)
-  maxPriceChangePct           Float    @default(15)
-  maxNewProductsPerDay        Int      @default(500)
-  jobEnabled                  Json     @default("{}") // { "<job>": false } = switched off; mirrored to JobState.paused
-  supplierSuspendBelowScore   Int      @default(60) // 0..100
-  supplierMinSample           Int      @default(5) // orders needed before a supplier can be suspended
-  lateShipmentDays            Int      @default(5)
-  autoPaySupplierOrders       Boolean  @default(false) // pay supplier orders from the supplier wallet automatically
-  supplierReserveCents        Int      @default(2000) // keep at least this much in the supplier wallet
-  walletMaxAgeMinutes         Int      @default(15) // an older wallet balance is refreshed before checkout relies on it
-  walletTargetCents           Int      @default(0) // owner's preferred CJ wallet level; 0 = reserve plus 14 days of spending
-  updatedAt                   DateTime @updatedAt
+  id                          String      @id @default("singleton")
+  maxSupplierSpendPerDayCents Int         @default(10000) // $100
+  maxSpendPerOrderCents       Int         @default(5000) // $50
+  maxOrdersPerHour            Int         @default(5)
+  maxPriceChangePct           Float       @default(15)
+  maxNewProductsPerDay        Int         @default(500)
+  jobEnabled                  Json        @default("{}") // { "<job>": false } = switched off; mirrored to JobState.paused
+  supplierSuspendBelowScore   Int         @default(60) // 0..100
+  supplierMinSample           Int         @default(5) // orders needed before a supplier can be suspended
+  lateShipmentDays            Int         @default(5)
+  autoPaySupplierOrders       Boolean     @default(false) // pay supplier orders from the supplier wallet automatically
+  supplierReserveCents        Int         @default(2000) // keep at least this much in the supplier wallet
+  walletMaxAgeMinutes         Int         @default(15) // an older wallet balance is refreshed before checkout relies on it
+  walletTargetCents           Int         @default(0) // owner's preferred CJ wallet level; 0 = reserve plus 14 days of spending
+  fundingMode                 FundingMode @default(SELF_FUNDING) // how supplier purchases are funded (owner's choice in the command center)
+  fundedFloatCents            Int         @default(0) // FUNDED_AUTOMATIC: business money the owner approved to front orders before payments settle
+  fundedFloatApprovedAt       DateTime?
+  supplierCardSource          String      @default("BUSINESS_DEBIT") // card on file at card-billed suppliers: BUSINESS_DEBIT | CREDIT_CARD | ISSUING
+  updatedAt                   DateTime    @updatedAt
 }
 
 // An order held by an automation limit (status AWAITING_APPROVAL) and the owner's approval.
@@ -1453,4 +1457,10 @@ model OwnerPayout {
   reversedAt      DateTime? // a paid payout later failed; the reversal is booked, the original is kept
   createdAt       DateTime              @default(now())
   updatedAt       DateTime              @updatedAt
+}
+
+enum FundingMode {
+  SELF_FUNDING // supplier purchases only from business money already received (settled sales paid out to the business bank)
+  FUNDED_AUTOMATIC // plus an operating float the owner approved, so orders go out before payments settle
+  MANUAL // every supplier purchase and payment waits for the owner
 }

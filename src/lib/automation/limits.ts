@@ -81,7 +81,7 @@ export async function mirrorJobSwitch(db: PrismaClient, job: string, enabled: bo
   await db.auditLog.create({ data: { actor, action: "automation.settings", detail: { [`job:${job}`]: { from: !enabled, to: enabled } } } });
 }
 
-export type LimitDecision = { hold: false } | { hold: true; limit: "spend-per-order" | "spend-per-day" | "orders-per-hour"; detail: string };
+export type LimitDecision = { hold: false } | { hold: true; limit: "spend-per-order" | "spend-per-day" | "orders-per-hour" | "manual-mode"; detail: string };
 
 const COMMITTED = ["PENDING", "SUBMITTED", "CONFIRMED", "SHIPPED"] as const;
 

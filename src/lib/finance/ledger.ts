@@ -12,11 +12,13 @@ export const ACCOUNTS = {
   cj_wallet: { name: "CJ wallet", normal: "debit" },
   supplier_balances: { name: "Other supplier balances", normal: "debit" },
   suspense: { name: "Needs review", normal: "debit" },
+  issuing_balance: { name: "Stripe card balance (Issuing)", normal: "debit" },
   sales_revenue: { name: "Sales revenue", normal: "credit" },
   refunds: { name: "Refunds to customers", normal: "debit" },
   sales_tax_payable: { name: "Sales tax payable", normal: "credit" },
   refund_liabilities: { name: "Refunds owed", normal: "credit" },
   unmatched_receipts: { name: "Customer payments not yet matched to an order", normal: "credit" },
+  card_payable: { name: "Business credit card owed", normal: "credit" },
   cogs: { name: "Cost of goods sold", normal: "debit" },
   shipping_expense: { name: "Shipping", normal: "debit" },
   processing_fees: { name: "Payment processing fees", normal: "debit" },
@@ -94,7 +96,7 @@ export function reconciledProfit(b: Record<Account, number>) {
 }
 
 /** Supplier paid from its wallet: goods and freight become costs, the wallet goes down. */
-export function supplierPaymentEntry(p: { mode: LedgerMode; supplierOrderId: string; supplierCode: string; orderId: string; costCents: number; shippingCents: number; paidAt: Date }): EntryInput {
+export function supplierPaymentEntry(p: { mode: LedgerMode; supplierOrderId: string; supplierCode: string; orderId: string; costCents: number; shippingCents: number; paidAt: Date; paidFrom?: Account }): EntryInput {
   const freight = Math.min(Math.max(p.shippingCents, 0), p.costCents);
   return {
     mode: p.mode, source: "supplier:payment", externalId: p.supplierOrderId, occurredAt: p.paidAt, orderId: p.orderId,
@@ -102,9 +104,14 @@ export function supplierPaymentEntry(p: { mode: LedgerMode; supplierOrderId: str
     lines: [
       { account: "cogs", debit: p.costCents - freight },
       { account: "shipping_expense", debit: freight },
-      { account: p.supplierCode === "cj" ? "cj_wallet" : "supplier_balances", credit: p.costCents },
+      { account: p.paidFrom ?? (p.supplierCode === "cj" ? "cj_wallet" : "supplier_balances"), credit: p.costCents },
     ],
   };
+}
+
+/** Where a card-billed supplier's charge comes out of, from the owner's setting for the card on file. */
+export function cardSourceAccount(source: string): Account {
+  return source === "CREDIT_CARD" ? "card_payable" : source === "ISSUING" ? "issuing_balance" : "bank";
 }
 
 /** The owner added money to a supplier wallet, from the business bank or personally. */

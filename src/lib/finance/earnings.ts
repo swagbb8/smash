@@ -62,6 +62,7 @@ export type Earnings = {
   eligibleBeforeSplitCents: number;
   eligibleCents: number;
   distributedCents: number;
+  books: { salesCents: number; taxOwedCents: number; supplierCostsCents: number; shippingCents: number; feesCents: number; refundsCents: number; disputesCents: number };
 };
 
 export async function ownerEarnings(db: PrismaClient, mode: LedgerMode, stripe: StripeFigures, payout: PayoutSettings, now = new Date(), opts: { refreshWallets?: () => Promise<unknown> } = {}): Promise<Earnings> {
@@ -124,6 +125,7 @@ export async function ownerEarnings(db: PrismaClient, mode: LedgerMode, stripe: 
     holds,
     eligibleBeforeSplitCents: eligibleBeforeSplit,
     eligibleCents: eligible,
-    distributedCents: b.owner_distributions,
+    distributedCents: b.owner_distributions + b.owner_withdrawals,
+    books: { salesCents: b.sales_revenue, taxOwedCents: b.sales_tax_payable, supplierCostsCents: b.cogs, shippingCents: b.shipping_expense, feesCents: b.processing_fees, refundsCents: b.refunds, disputesCents: b.disputes },
   };
 }

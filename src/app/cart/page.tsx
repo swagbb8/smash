@@ -1,3 +1,4 @@
+import { fulfillmentDelayNotice } from "@/lib/finance/business-funds";
 import Link from "next/link";
 import { readVisitorId as visitorId } from "@/lib/visitor";
 import { getCartLines } from "@/lib/storefront/cart";
@@ -31,8 +32,10 @@ export default async function CartPage({ searchParams }: { searchParams: Promise
   const subtotal = lines.reduce((s, l) => s + l.unitPriceCents * l.quantity, 0);
   const { freeShippingThresholdCents } = await getPricingPolicy(db);
   // The same calculation checkout uses, so the cart total matches what is charged (before any coupon).
+  let delayNotice: string | null = null;
   let quote: PreparedCheckout | null = null;
   try {
+    delayNotice = await fulfillmentDelayNotice(db).catch(() => null);
     quote = await prepareCheckout(db, lines.map((l) => ({ variantId: l.variantId, quantity: l.quantity })), { state: state || null, estimate: true });
   } catch {
     quote = null;
@@ -132,6 +135,7 @@ export default async function CartPage({ searchParams }: { searchParams: Promise
           <p className="text-xs text-neutral-700">Free shipping applies to orders of {money(freeShippingThresholdCents)} or more.</p>
 
           <form action="/api/checkout" method="post" className="space-y-3 border-t border-neutral-300 pt-4">
+            {delayNotice ? <p role="status" className="rounded-xl bg-amber-50 p-3 text-sm font-semibold text-amber-900">{delayNotice}</p> : null}
             <label className="block text-sm font-medium">
               Coupon code (optional)
               <input name="coupon" maxLength={64} autoComplete="off" defaultValue={typeof sp.coupon === "string" && /^[A-Za-z0-9_-]{3,32}$/.test(sp.coupon) ? sp.coupon : undefined} className="mt-1 h-11 w-full rounded-lg border border-neutral-300 bg-white px-3 text-base uppercase" />

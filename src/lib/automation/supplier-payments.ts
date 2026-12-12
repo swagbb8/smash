@@ -305,7 +305,8 @@ async function reserve(db: PrismaClient, so: Row, wallet: number, walletReadAt: 
 
 export async function payDueSupplierOrders(db: PrismaClient, adapters: Map<string, SupplierAdapter>, now = new Date()): Promise<PaymentOutcome[]> {
   const settings = await getAutomationSettings(db);
-  if (!settings.autoPaySupplierOrders) return [];
+  // Manual mode: no supplier payment is made without the owner.
+  if (!settings.autoPaySupplierOrders || settings.fundingMode === "MANUAL") return [];
   const out: PaymentOutcome[] = [];
   for (const so of await dueRows(db, now)) {
     const a = adapters.get(so.supplier.code);

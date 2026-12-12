@@ -20,6 +20,7 @@ Last updated: 2026-12-12 (afternoon). Master prompt: docs/master-prompt/MASTER_P
 - Never spend unsettled customer money: supplier orders are paid from the CJ balance Ash funds, never from pending charges.
 - Supplier payments: reserved under a lock before paying (daily and per-order caps hold under concurrency); an uncertain payment is PAYMENT_UNKNOWN and is never paid again automatically; checkout needs a fresh wallet balance that covers the cart plus everything already committed plus the reserve.
 - Order lines stay with the supplier order they were sent to; re-routing only after that supplier cancels.
+- Supplier funding modes: Self-funding (default; card-billed suppliers paid only from business money already received), Funded automatic (plus an approved float), Manual (owner approves everything). CJ wallet is still topped up by hand (no API for it), from business money.
 - Checkout reserves supplier wallet money before Stripe; released only when Stripe confirms the session cannot be paid.
 - Books: double-entry ledger synced from Stripe balance transactions. Owner payouts: off until authorized with the admin password; never changes bank details; booked only when Stripe says paid.
 - Revenue is not profit: OrderProfit records cost, fees and margin per order; the admin Finance page shows net.
