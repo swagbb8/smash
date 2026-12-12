@@ -41,6 +41,18 @@ interface PfyOrder {
   fulfilled_at?: string; created_at?: string;
 }
 
+/** Used only for catalogue freight estimates when no customer address is known (owner is in Illinois). */
+export const ESTIMATE_REGION_US = "IL";
+
+/** Printify's documented shipping methods: 1 standard, 2 priority, 3 Printify Express, 4 economy. Never silently downgrades. */
+export function printifyShippingMethod(method: string): number {
+  const m = method.trim().toLowerCase();
+  const map: Record<string, number> = { "1": 1, standard: 1, "2": 2, priority: 2, express: 2, "3": 3, "printify express": 3, "4": 4, economy: 4 };
+  const v = map[m];
+  if (!v) throw new SupplierError(`Printify has no shipping method "${method}"`, "printify", false);
+  return v;
+}
+
 export class PrintifyAdapter implements SupplierAdapter {
   readonly code = "printify";
   readonly name = "Printify";
@@ -165,7 +177,12 @@ export class PrintifyAdapter implements SupplierAdapter {
           const { productId, variantId } = PrintifyAdapter.parseVariantId(i.externalVariantId);
           return { product_id: productId, variant_id: variantId, quantity: i.quantity };
         }),
-        address_to: { country: req.destinationCountry, region: req.destinationCountry === "US" ? "IL" : undefined },
+        // The customer's region when known; otherwise a catalogue estimate for the owner's home state.
+        address_to: {
+          country: req.destinationCountry,
+          region: req.destinationRegion ?? (req.destinationCountry === "US" ? ESTIMATE_REGION_US : undefined),
+          zip: req.destinationZip,
+        },
       },
       { idempotent: true },
     );
@@ -187,7 +204,7 @@ export class PrintifyAdapter implements SupplierAdapter {
         const { productId, variantId } = PrintifyAdapter.parseVariantId(i.externalVariantId);
         return { product_id: productId, variant_id: variantId, quantity: i.quantity };
       }),
-      shipping_method: 1, // 1 = standard (documented)
+      shipping_method: printifyShippingMethod(req.shippingMethod),
       send_shipping_notification: false,
       address_to: {
         first_name: first || "Customer", last_name: rest.join(" ") || "-", phone: s.phone, country: s.countryCode,

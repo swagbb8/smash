@@ -33,12 +33,43 @@ enum OrderStatus {
 }
 
 // Paying the supplier for an order that was created unpaid (CJ payType=3). Null: this supplier bills another way.
+/// How a supplier is paid. Only PREPAID wallets are checked before checkout.
+enum SupplierFundingType {
+  PREPAID_MANUAL_TOPUP // wallet the owner tops up by hand (CJ)
+  PREPAID_AUTOMATIC_TOPUP
+  CARD_AUTO_BILLING
+  INVOICE_TERMS
+  CONNECTED_ACCOUNT
+  MANUAL_PAYMENT
+  UNSUPPORTED
+}
+
+/// Which supplier order carries which units of an order line. Once a supplier order has been submitted its lines stay
+/// with it; they are routed again only after that supplier order is CANCELLED.
+model FulfillmentAssignment {
+  id                String        @id @default(cuid())
+  orderItemId       String
+  orderItem         OrderItem     @relation(fields: [orderItemId], references: [id], onDelete: Cascade)
+  supplierOrderId   String
+  supplierOrder     SupplierOrder @relation(fields: [supplierOrderId], references: [id], onDelete: Cascade)
+  supplierId        String
+  supplier          Supplier      @relation(fields: [supplierId], references: [id])
+  externalVariantId String
+  quantity          Int
+  unitCostCents     Int // supplier unit cost plus freight per unit at assignment time
+  createdAt         DateTime      @default(now())
+
+  @@unique([orderItemId, supplierOrderId])
+  @@index([supplierOrderId])
+}
+
 enum SupplierPaymentStatus {
   UNPAID // waiting for automatic payment, or for the owner to pay in the supplier's site
   PAYING // a payment call is in flight (a stale row is re-checked with the supplier before any retry)
   PAID
   AWAITING_FUNDS // supplier wallet too low; waits for a top-up
   MANUAL // over a limit or failed repeatedly; the owner decides
+  PAYMENT_UNKNOWN // the payment call timed out or was interrupted; reconciled read-only, never paid again automatically
 }
 
 enum SupplierOrderStatus {
@@ -51,21 +82,21 @@ enum SupplierOrderStatus {
 }
 
 model Supplier {
-  id                    String               @id @default(cuid())
-  code                  String               @unique // e.g. "cj", "mock"
+  id                    String                  @id @default(cuid())
+  code                  String                  @unique // e.g. "cj", "mock"
   name                  String
-  enabled               Boolean              @default(false)
-  createdAt             DateTime             @default(now())
-  kind                  String               @default("API") // API | FEED | MOCK
-  connectionStatus      String               @default("NOT_CONFIGURED") // NOT_CONFIGURED | CREDENTIALS_SAVED | CONNECTED | ERROR
+  enabled               Boolean                 @default(false)
+  createdAt             DateTime                @default(now())
+  kind                  String                  @default("API") // API | FEED | MOCK
+  connectionStatus      String                  @default("NOT_CONFIGURED") // NOT_CONFIGURED | CREDENTIALS_SAVED | CONNECTED | ERROR
   encryptedCredentials  String? // AES-256-GCM envelope; never returned to the browser
   lastTestAt            DateTime?
   lastTestMessage       String?
-  autoSyncMinutes       Int                  @default(0) // 0 = manual only
+  autoSyncMinutes       Int                     @default(0) // 0 = manual only
   lastImportAt          DateTime?
   lastImportSummary     String?
   lastSyncAt            DateTime?
-  availableProductCount Int                  @default(0)
+  availableProductCount Int                     @default(0)
   importCursor          String? // opaque adapter cursor; null = start (or finished)
   importCursorAt        DateTime?
   lastTestOk            Boolean?
@@ -75,6 +106,8 @@ model Supplier {
   claims                SupplierClaim[]
   walletCents           Int? // last known supplier wallet balance (CJ getBalance)
   walletCheckedAt       DateTime?
+  fundingType           SupplierFundingType     @default(MANUAL_PAYMENT) // how this supplier gets paid
+  assignments           FulfillmentAssignment[]
 }
 
 model SupplierReliability {
@@ -378,46 +411,50 @@ model Order {
 }
 
 model OrderItem {
-  id                   String  @id @default(cuid())
+  id                   String                  @id @default(cuid())
   orderId              String
-  order                Order   @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  order                Order                   @relation(fields: [orderId], references: [id], onDelete: Cascade)
   variantId            String
-  variant              Variant @relation(fields: [variantId], references: [id])
+  variant              Variant                 @relation(fields: [variantId], references: [id])
   productId            String
-  product              Product @relation(fields: [productId], references: [id])
+  product              Product                 @relation(fields: [productId], references: [id])
   quantity             Int
   unitPriceCents       Int
-  unitCostCents        Int     @default(0)
+  unitCostCents        Int                     @default(0)
   supplierOrderItemRef String? // supplier-side line reference
+  assignments          FulfillmentAssignment[]
 }
 
 // Idempotent record: one per (order, supplier). Unique key prevents double submission.
 model SupplierOrder {
-  id                String                 @id @default(cuid())
+  id                String                  @id @default(cuid())
   orderId           String
-  order             Order                  @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  order             Order                   @relation(fields: [orderId], references: [id], onDelete: Cascade)
   supplierId        String
-  supplier          Supplier               @relation(fields: [supplierId], references: [id])
-  idempotencyKey    String                 @unique // `${orderId}:${supplierCode}`
-  status            SupplierOrderStatus    @default(PENDING)
+  supplier          Supplier                @relation(fields: [supplierId], references: [id])
+  idempotencyKey    String                  @unique // `${orderId}:${supplierCode}`
+  status            SupplierOrderStatus     @default(PENDING)
   externalOrderId   String?
-  costCents         Int                    @default(0) // total charged by the supplier, freight included
-  shippingCents     Int                    @default(0) // freight portion of costCents
+  costCents         Int                     @default(0) // total charged by the supplier, freight included
+  shippingCents     Int                     @default(0) // freight portion of costCents
   trackingNumber    String?
   carrier           String?
   lastError         String?
-  attempts          Int                    @default(0) // failed submission attempts so far
+  attempts          Int                     @default(0) // failed submission attempts so far
   nextAttemptAt     DateTime? // earliest time the worker may retry a failed submission
   flaggedAt         DateTime? // set once retries are exhausted; the owner must act
   trackingStatus    String? // supplier's own tracking status, as returned by getTracking
   trackingCheckedAt DateTime?
   paymentRef        String? // supplier's payment handle (CJ shipmentOrderId)
   paymentStatus     SupplierPaymentStatus?
-  paymentAttempts   Int                    @default(0)
+  paymentAttempts   Int                     @default(0)
   paymentError      String?
   paidAt            DateTime?
-  createdAt         DateTime               @default(now())
-  updatedAt         DateTime               @updatedAt
+  paymentReservedAt DateTime? // when this payment's amount was reserved against the daily budget
+  paymentUnknownAt  DateTime? // when the payment outcome became uncertain
+  assignments       FulfillmentAssignment[]
+  createdAt         DateTime                @default(now())
+  updatedAt         DateTime                @updatedAt
 
   @@unique([orderId, supplierId])
 }
@@ -1021,6 +1058,7 @@ model AutomationSettings {
   lateShipmentDays            Int      @default(5)
   autoPaySupplierOrders       Boolean  @default(false) // pay supplier orders from the supplier wallet automatically
   supplierReserveCents        Int      @default(2000) // keep at least this much in the supplier wallet
+  walletMaxAgeMinutes         Int      @default(15) // an older wallet balance is refreshed before checkout relies on it
   updatedAt                   DateTime @updatedAt
 }
 

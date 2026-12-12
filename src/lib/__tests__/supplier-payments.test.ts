@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { PrismaClient } from "@prisma/client";
 import { payDueSupplierOrders, refreshSupplierWallets, fulfillmentFundsShort } from "../automation/supplier-payments";
-import type { SupplierAdapter, SupplierOrderStatusView } from "../supplier/types";
+import { SupplierError, type SupplierAdapter, type SupplierOrderStatusView } from "../supplier/types";
 import { CJAdapter } from "../supplier/cj/adapter";
 import { CJClient } from "../supplier/cj/client";
 
@@ -12,23 +12,46 @@ beforeEach(async () => {
   await db.$executeRawUnsafe(`TRUNCATE "AutomationAlert","OrderEvent","SupplierOrder","Order","Supplier","AutomationSettings" RESTART IDENTITY CASCADE`);
 });
 
-function fake(opts: { wallet?: number; paidAlready?: boolean; payThrows?: boolean; paidAfterError?: boolean }) {
+type FakeOpts = { wallet?: number; paidAlready?: boolean; payThrows?: boolean | "refused" | "timeout"; paidAfterError?: boolean; statusLag?: number; payDelayMs?: number };
+function fake(opts: FakeOpts) {
   const calls = { pay: 0, status: 0 };
-  let paid = !!opts.paidAlready;
+  const paid = new Set<string>(opts.paidAlready ? ["*"] : []);
+  let lag = 0;
   const a = {
     code: "cj",
     getBalance: async () => ({ availableCents: opts.wallet ?? 100_000 }),
-    getOrderStatus: async (): Promise<SupplierOrderStatusView> => { calls.status++; return { status: paid ? "UNSHIPPED" : "UNPAID", paid }; },
-    payOrder: async () => { calls.pay++; if (opts.payThrows) { if (opts.paidAfterError) paid = true; throw new Error("timeout"); } paid = true; },
+    getOrderStatus: async (ext: string): Promise<SupplierOrderStatusView> => {
+      calls.status++;
+      if (lag > 0) { lag--; return { status: "UNPAID", paid: false }; }
+      const p = paid.has("*") || paid.has(ext);
+      return { status: p ? "UNSHIPPED" : "UNPAID", paid: p };
+    },
+    payOrder: async (ref: string) => {
+      calls.pay++;
+      if (opts.payDelayMs) await new Promise((r) => setTimeout(r, opts.payDelayMs));
+      const ext = ref.replace("SHIP", "CJ");
+      if (opts.payThrows === "refused") throw new SupplierError("CJ error 1600100 on payBalanceV2: balance not enough", "cj", false);
+      if (opts.payThrows) {
+        if (opts.paidAfterError) { paid.add(ext); lag = opts.statusLag ?? 0; }
+        throw opts.payThrows === "timeout" ? new SupplierError("CJ did not answer within 20s", "cj", true) : new Error("timeout");
+      }
+      paid.add(ext);
+    },
   } as unknown as SupplierAdapter;
   return { a, calls, adapters: new Map([["cj", a]]) };
 }
 
+let seq = 0;
+async function addOrder(supplierId: string, costCents: number, extra: Record<string, unknown> = {}) {
+  const n = ++seq;
+  const o = await db.order.create({ data: { number: `SM-${n}`, email: "a@b.c", status: "SUBMITTED_TO_SUPPLIER", subtotalCents: 3000, totalCents: 3000, shippingAddress: {} } as never });
+  return db.supplierOrder.create({ data: { orderId: o.id, supplierId, idempotencyKey: `${o.id}:cj`, status: "SUBMITTED", externalOrderId: `CJ${n}`, paymentRef: `SHIP${n}`, paymentStatus: "UNPAID", costCents, ...extra } });
+}
+
 async function setup(costCents = 1500, autoPay = true) {
   await db.automationSettings.create({ data: { id: "singleton", autoPaySupplierOrders: autoPay, supplierReserveCents: 2000, maxSpendPerOrderCents: 5000, maxSupplierSpendPerDayCents: 10000 } });
-  const s = await db.supplier.create({ data: { code: "cj", name: "CJ", kind: "API", connectionStatus: "CONNECTED", enabled: true } });
-  const o = await db.order.create({ data: { number: `SM-${costCents}`, email: "a@b.c", status: "SUBMITTED_TO_SUPPLIER", subtotalCents: 3000, totalCents: 3000, shippingAddress: {} } as never });
-  return db.supplierOrder.create({ data: { orderId: o.id, supplierId: s.id, idempotencyKey: `${o.id}:cj`, status: "SUBMITTED", externalOrderId: "CJ1", paymentRef: "SHIP1", paymentStatus: "UNPAID", costCents } });
+  const s = await db.supplier.create({ data: { code: "cj", name: "CJ", kind: "API", connectionStatus: "CONNECTED", enabled: true, fundingType: "PREPAID_MANUAL_TOPUP" } });
+  return addOrder(s.id, costCents);
 }
 
 describe("automatic supplier payment", () => {
@@ -74,15 +97,57 @@ describe("automatic supplier payment", () => {
     expect(f.calls.pay).toBe(0);
   });
 
-  it("after an error, checks the supplier before deciding, and only retries if it really was not paid", async () => {
+  it("after an error, checks the supplier first; a clear refusal is retried", async () => {
     await setup();
     const ok = fake({ payThrows: true, paidAfterError: true });
     expect((await payDueSupplierOrders(db, ok.adapters))[0]).toMatchObject({ outcome: "PAID", note: "confirmed after an error" });
     await db.$executeRawUnsafe(`TRUNCATE "AutomationAlert","OrderEvent","SupplierOrder","Order","Supplier","AutomationSettings" RESTART IDENTITY CASCADE`);
     const so = await setup();
-    const bad = fake({ payThrows: true });
+    const bad = fake({ payThrows: "refused" });
     expect((await payDueSupplierOrders(db, bad.adapters))[0].outcome).toBe("RETRY");
     expect((await db.supplierOrder.findUniqueOrThrow({ where: { id: so.id } })).paymentStatus).toBe("UNPAID");
+  });
+
+  it("a timeout is an unknown outcome: never paid again, reconciled read-only, then handed to the owner", async () => {
+    const so = await setup();
+    const t0 = new Date();
+    const f = fake({ payThrows: "timeout" });
+    expect((await payDueSupplierOrders(db, f.adapters, t0))[0].outcome).toBe("UNKNOWN");
+    expect((await db.supplierOrder.findUniqueOrThrow({ where: { id: so.id } })).paymentStatus).toBe("PAYMENT_UNKNOWN");
+    expect((await payDueSupplierOrders(db, f.adapters, new Date(t0.getTime() + 5 * 60_000)))[0].outcome).toBe("UNKNOWN");
+    expect((await payDueSupplierOrders(db, f.adapters, new Date(t0.getTime() + 61 * 60_000)))[0].outcome).toBe("MANUAL");
+    expect(f.calls.pay).toBe(1);
+    expect(await db.automationAlert.count({ where: { dedupeKey: `pay-unknown:${so.id}` } })).toBe(1);
+  });
+
+  it("supplier takes the money but the response is lost: exactly one payment, settled by reconciliation", async () => {
+    const so = await setup();
+    const f = fake({ payThrows: "timeout", paidAfterError: true, statusLag: 1 });
+    expect((await payDueSupplierOrders(db, f.adapters))[0].outcome).toBe("UNKNOWN");
+    expect((await payDueSupplierOrders(db, f.adapters))[0]).toMatchObject({ outcome: "PAID", note: "confirmed by reconciliation" });
+    expect(await payDueSupplierOrders(db, f.adapters)).toEqual([]);
+    expect(f.calls.pay).toBe(1);
+    expect((await db.supplierOrder.findUniqueOrThrow({ where: { id: so.id } })).paymentStatus).toBe("PAID");
+  });
+
+  it("a payment interrupted mid-call is not retried", async () => {
+    const so = await setup();
+    await db.$executeRawUnsafe(`UPDATE "SupplierOrder" SET "paymentStatus"='PAYING', "updatedAt"=now() - interval '20 minutes' WHERE id='${so.id}'`);
+    const f = fake({});
+    expect((await payDueSupplierOrders(db, f.adapters))[0].outcome).toBe("UNKNOWN");
+    expect(f.calls.pay).toBe(0);
+  });
+
+  it("two workers paying different orders at once never exceed the daily limit", async () => {
+    const first = await setup(3000);
+    const supplierId = first.supplierId;
+    await addOrder(supplierId, 3000);
+    await addOrder(supplierId, 5000, { paymentStatus: "PAID", paidAt: new Date() }); // $50 already paid today; limit $100
+    const f = fake({ payDelayMs: 150 });
+    await Promise.all([payDueSupplierOrders(db, f.adapters), payDueSupplierOrders(db, f.adapters), payDueSupplierOrders(db, f.adapters)]);
+    const paid = await db.supplierOrder.aggregate({ where: { paymentStatus: "PAID" }, _sum: { costCents: true } });
+    expect(paid._sum.costCents).toBe(8000); // 50 + 30; a second 30 would make 110
+    expect(f.calls.pay).toBe(1);
   });
 });
 

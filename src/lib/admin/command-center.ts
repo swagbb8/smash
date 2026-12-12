@@ -39,7 +39,7 @@ export async function commandCenter(db: PrismaClient, now = new Date()) {
     db.product.count({ where: sellableProductWhere() }),
     db.supplier.findMany({ where: { code: { not: "mock" } }, select: { code: true, name: true, enabled: true, connectionStatus: true, walletCents: true, walletCheckedAt: true }, orderBy: { code: "asc" } }),
     db.order.groupBy({ by: ["status"], _count: { _all: true } }),
-    db.supplierOrder.groupBy({ by: ["paymentStatus"], where: { paymentStatus: { in: ["UNPAID", "AWAITING_FUNDS", "MANUAL", "PAYING"] } }, _sum: { costCents: true }, _count: { _all: true } }),
+    db.supplierOrder.groupBy({ by: ["paymentStatus"], where: { paymentStatus: { in: ["UNPAID", "AWAITING_FUNDS", "MANUAL", "PAYING", "PAYMENT_UNKNOWN"] } }, _sum: { costCents: true }, _count: { _all: true } }),
     db.orderProfit.aggregate({ where: { estimatedAt: { gte: monthAgo } }, _sum: { estRevenueCents: true, estProfitCents: true }, _count: { _all: true } }),
     db.automationAlert.count({ where: { resolvedAt: null } }),
     db.discoveryCursor.findFirst({ where: { updatedAt: { gte: new Date(now.getTime() - 36 * 3_600_000) } }, select: { updatedAt: true } }),

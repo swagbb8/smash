@@ -18,6 +18,8 @@ Last updated: 2026-12-12 (afternoon). Master prompt: docs/master-prompt/MASTER_P
 
 ## Money rules (from the master prompt, already enforced or planned)
 - Never spend unsettled customer money: supplier orders are paid from the CJ balance Ash funds, never from pending charges.
+- Supplier payments: reserved under a lock before paying (daily and per-order caps hold under concurrency); an uncertain payment is PAYMENT_UNKNOWN and is never paid again automatically; checkout needs a fresh wallet balance that covers the cart plus everything already committed plus the reserve.
+- Order lines stay with the supplier order they were sent to; re-routing only after that supplier cancels.
 - Revenue is not profit: OrderProfit records cost, fees and margin per order; the admin Finance page shows net.
 - Payouts go to the bank on the Stripe account only; changing it needs Ash.
 - Approval needed for: live payments, spending, payout destination, security changes, production deploys.

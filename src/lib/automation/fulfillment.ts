@@ -70,6 +70,46 @@ export interface SubmitOptions {
   manual?: boolean;
 }
 
+type OrderLine = { id: string; variantId: string; quantity: number; variant: { sku: string } };
+type Line = { item: OrderLine; externalVariantId: string; quantity: number; unitCost: number; unitFreight: number; assigned: boolean };
+type Group = { code: string; supplierId: string; lines: Line[]; cost: number; freight: number };
+type Tx = Parameters<Parameters<PrismaClient["$transaction"]>[0]>[0];
+
+/** Supplier-order states that count as committed spend for the daily limit (in-flight rows included). */
+const COMMITTED: ("PENDING" | "SUBMITTED" | "CONFIRMED" | "SHIPPED")[] = ["PENDING", "SUBMITTED", "CONFIRMED", "SHIPPED"];
+/** Postgres advisory lock key that serialises the daily supplier-order spend check across workers. */
+const SUBMIT_LOCK_KEY = 73_422_102;
+
+class SpendRaceLost extends Error {
+  constructor(public readonly reason: string) { super(reason); }
+}
+
+/** Re-checks the daily spend limit under a lock, counting rows other workers are creating right now. */
+async function lockSpend(tx: Tx, controls: ControlState, costCents: number, startOfDay: Date, excludeId?: string) {
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(${SUBMIT_LOCK_KEY})`;
+  const spent = await tx.supplierOrder.aggregate({ _sum: { costCents: true }, where: { createdAt: { gte: startOfDay }, status: { in: COMMITTED }, ...(excludeId ? { id: { not: excludeId } } : {}) } });
+  const gate = canSubmitSupplierOrder(controls, { orderCostCents: costCents, spentTodayCents: spent._sum.costCents ?? 0, alreadySubmitted: false });
+  if (!gate.allowed) throw new SpendRaceLost(gate.reason);
+}
+
+/** Reserves supplier stock for, and records, every unit in the group that is not yet assigned to a supplier order. */
+async function assignLines(tx: Tx, supplierOrderId: string, supplierId: string, lines: Line[]) {
+  for (const l of lines) {
+    if (l.assigned) continue;
+    // Conditional decrement: two paid orders racing for a supplier's last unit cannot both reserve it.
+    const n = await tx.$executeRaw`
+      UPDATE "SupplierVariant" SET "stock" = "stock" - ${l.quantity}
+      WHERE "variantId" = ${l.item.variantId} AND "externalVariantId" = ${l.externalVariantId} AND "stock" >= ${l.quantity}
+        AND "listingId" IN (SELECT "id" FROM "SupplierListing" WHERE "supplierId" = ${supplierId})`;
+    if (n !== 1) throw new StockRaceLost(l.item.variant.sku);
+    await tx.fulfillmentAssignment.upsert({
+      where: { orderItemId_supplierOrderId: { orderItemId: l.item.id, supplierOrderId } },
+      create: { orderItemId: l.item.id, supplierOrderId, supplierId, externalVariantId: l.externalVariantId, quantity: l.quantity, unitCostCents: l.unitCost },
+      update: { quantity: { increment: l.quantity } },
+    });
+  }
+}
+
 class StockRaceLost extends Error {
   constructor(public readonly sku: string) { super(`stock for ${sku} was taken by another order`); }
 }
@@ -126,11 +166,27 @@ export async function submitOrderToSuppliers(
     }
   }
 
-  // Group lines by chosen supplier.
-  type Line = { item: (typeof order.items)[number]; externalVariantId: string };
-  const groups = new Map<string, { code: string; supplierId: string; lines: Line[]; cost: number; freight: number }>();
+  // Units already given to a supplier order stay with it: once submitted they are never routed again automatically,
+  // so a retry or a stock change cannot send them to a second supplier. Only units with no live assignment are routed
+  // (new units, units held back by a limit, or units whose supplier order the supplier CANCELLED).
+  const assignments = await db.fulfillmentAssignment.findMany({
+    where: { orderItem: { orderId } },
+    include: { supplierOrder: { select: { status: true } }, supplier: { select: { code: true } } },
+  });
+  const groups = new Map<string, Group>();
+  const add = (code: string, supplierId: string, line: Line) => {
+    const g = groups.get(code) ?? { code, supplierId, lines: [], cost: 0, freight: 0 };
+    g.lines.push(line);
+    g.cost += line.unitCost * line.quantity;
+    g.freight += line.unitFreight * line.quantity;
+    groups.set(code, g);
+  };
   for (const item of order.items) {
-    const choice = await routeVariant(db, item.variantId, item.quantity);
+    const live = assignments.filter((x) => x.orderItemId === item.id && x.supplierOrder.status !== "CANCELLED");
+    for (const x of live) add(x.supplier.code, x.supplierId, { item, externalVariantId: x.externalVariantId, quantity: x.quantity, unitCost: x.unitCostCents, unitFreight: 0, assigned: true });
+    const remaining = item.quantity - live.reduce((n, x) => n + x.quantity, 0);
+    if (remaining <= 0) continue;
+    const choice = await routeVariant(db, item.variantId, remaining);
     if (!choice) {
       const msg = `no in-stock supplier for ${item.variant.sku}`;
       if (order.status === "SUBMITTED_TO_SUPPLIER") {
@@ -141,11 +197,10 @@ export async function submitOrderToSuppliers(
       }
       return [{ supplierCode: "-", outcome: "FAILED", reason: `no supplier for ${item.variant.sku}` }];
     }
-    const g = groups.get(choice.supplierCode) ?? { code: choice.supplierCode, supplierId: choice.supplierId, lines: [], cost: 0, freight: 0 };
-    g.lines.push({ item, externalVariantId: choice.externalVariantId });
-    g.cost += (choice.costCents + choice.shippingCents) * item.quantity;
-    g.freight += choice.shippingCents * item.quantity;
-    groups.set(choice.supplierCode, g);
+    add(choice.supplierCode, choice.supplierId, {
+      item, externalVariantId: choice.externalVariantId, quantity: remaining,
+      unitCost: choice.costCents + choice.shippingCents, unitFreight: choice.shippingCents, assigned: false,
+    });
   }
 
   // A failed row whose supplier no longer wins routing would never be retried, so flag it for the owner once.
@@ -197,7 +252,7 @@ export async function submitOrderToSuppliers(
     const startOfDay = new Date(now); startOfDay.setHours(0, 0, 0, 0);
     const spent = await db.supplierOrder.aggregate({
       _sum: { costCents: true },
-      where: { createdAt: { gte: startOfDay }, status: { in: ["SUBMITTED", "CONFIRMED", "SHIPPED"] } },
+      where: { createdAt: { gte: startOfDay }, status: { in: COMMITTED } },
     });
     const gate = canSubmitSupplierOrder(controls, {
       orderCostCents: g.cost,
@@ -223,53 +278,52 @@ export async function submitOrderToSuppliers(
     // (or a webhook and a worker) cannot both submit the same supplier order.
     const inProgress = { supplierCode: g.code, outcome: "SKIPPED" as const, reason: "already submitted or in progress" };
     let so: { id: string; attempts: number };
-    if (!existing) {
-      try {
-        // The claim and the stock reservation commit together. Two paid orders racing for a supplier's last unit
-        // cannot both reserve it: the conditional decrement succeeds for one and matches nothing for the other.
-        so = await db.$transaction(async (tx) => {
+    const onStockRace = async (e: StockRaceLost) => {
+      // Another order took the last unit between routing and reservation. Hold this order for restock.
+      const msg = `no in-stock supplier for ${e.sku} (last unit taken by another order)`;
+      const cur = await db.order.findUniqueOrThrow({ where: { id: orderId }, select: { status: true } });
+      if (canTransition(cur.status, "ON_HOLD")) await transitionOrder(db, orderId, "ON_HOLD", { type: "ON_HOLD", message: msg });
+      else await recordOnce(db, orderId, "ATTENTION", msg);
+      results.push({ supplierCode: g.code, outcome: "FAILED", reason: `no supplier for ${e.sku}` });
+    };
+    try {
+      // The claim, the spend re-check, the stock reservation and the line assignments commit together.
+      const claimed = await db.$transaction(async (tx) => {
+        await lockSpend(tx, controls, g.cost, startOfDay, existing?.id);
+        if (!existing) {
           const row = await tx.supplierOrder.create({
             data: { orderId, supplierId: g.supplierId, idempotencyKey, status: "PENDING", costCents: g.cost, shippingCents: g.freight },
             select: { id: true, attempts: true },
           });
-          for (const l of g.lines) {
-            const n = await tx.$executeRaw`
-              UPDATE "SupplierVariant" SET "stock" = "stock" - ${l.item.quantity}
-              WHERE "variantId" = ${l.item.variantId} AND "externalVariantId" = ${l.externalVariantId} AND "stock" >= ${l.item.quantity}
-                AND "listingId" IN (SELECT "id" FROM "SupplierListing" WHERE "supplierId" = ${g.supplierId})`;
-            if (n !== 1) throw new StockRaceLost(l.item.variant.sku);
-          }
+          await assignLines(tx, row.id, g.supplierId, g.lines);
           return row;
-        });
-        await markSoldOutVariants(db, g.lines.map((l) => l.item.variantId));
-      } catch (e) {
-        if (e instanceof StockRaceLost) {
-          // Another order took the last unit between routing and reservation. Hold this order for restock.
-          const msg = `no in-stock supplier for ${e.sku} (last unit taken by another order)`;
-          const cur = await db.order.findUniqueOrThrow({ where: { id: orderId }, select: { status: true } });
-          if (canTransition(cur.status, "ON_HOLD")) await transitionOrder(db, orderId, "ON_HOLD", { type: "ON_HOLD", message: msg });
-          else await recordOnce(db, orderId, "ATTENTION", msg);
-          results.push({ supplierCode: g.code, outcome: "FAILED", reason: `no supplier for ${e.sku}` });
-          continue;
         }
-        if ((e as { code?: string }).code !== "P2002") throw e;
-        results.push(inProgress);
-        continue;
-      }
-    } else {
-      const retryReset = opts.manual ? { attempts: 0, flaggedAt: null, nextAttemptAt: null } : {};
-      const claimed = await db.supplierOrder.updateMany({
-        where: {
-          id: existing.id,
-          OR: [{ status: "FAILED" }, { status: "PENDING", updatedAt: { lt: new Date(now.getTime() - STALE_PENDING_MS) } }],
-        },
-        data: { status: "PENDING", lastError: null, costCents: g.cost, shippingCents: g.freight, ...retryReset },
+        const retryReset = opts.manual ? { attempts: 0, flaggedAt: null, nextAttemptAt: null } : {};
+        const newFreight = g.lines.filter((l) => !l.assigned).reduce((n, l) => n + l.unitFreight * l.quantity, 0);
+        const c = await tx.supplierOrder.updateMany({
+          where: {
+            id: existing.id,
+            OR: [{ status: "FAILED" }, { status: "PENDING", updatedAt: { lt: new Date(now.getTime() - STALE_PENDING_MS) } }],
+          },
+          data: { status: "PENDING", lastError: null, costCents: g.cost, shippingCents: existing.shippingCents + newFreight, ...retryReset },
+        });
+        if (c.count !== 1) return null;
+        await assignLines(tx, existing.id, g.supplierId, g.lines);
+        return { id: existing.id, attempts: opts.manual ? 0 : existing.attempts };
       });
-      if (claimed.count !== 1) {
-        results.push(inProgress);
+      if (!claimed) { results.push(inProgress); continue; }
+      so = claimed;
+      if (g.lines.some((l) => !l.assigned)) await markSoldOutVariants(db, g.lines.map((l) => l.item.variantId));
+    } catch (e) {
+      if (e instanceof StockRaceLost) { await onStockRace(e); continue; }
+      if (e instanceof SpendRaceLost) {
+        results.push({ supplierCode: g.code, outcome: "SKIPPED", reason: e.reason });
+        await recordOnce(db, orderId, "SUPPLIER_HELD", `${g.code}: ${e.reason}`);
         continue;
       }
-      so = { id: existing.id, attempts: opts.manual ? 0 : existing.attempts };
+      if ((e as { code?: string }).code !== "P2002") throw e;
+      results.push(inProgress);
+      continue;
     }
     try {
       const addr = order.shippingAddress as Record<string, string>;
@@ -285,7 +339,7 @@ export async function submitOrderToSuppliers(
           customerName: addr.name ?? "",
           phone: addr.phone,
         },
-        items: g.lines.map((l) => ({ externalVariantId: l.externalVariantId, quantity: l.item.quantity })),
+        items: g.lines.map((l) => ({ externalVariantId: l.externalVariantId, quantity: l.quantity })),
         shippingMethod: "Standard",
       });
       // The supplier has accepted the order, so record it first. The order move is best effort and never undoes this row.

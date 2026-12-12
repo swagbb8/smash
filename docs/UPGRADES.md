@@ -19,6 +19,8 @@ new paid services, SMASH Drink Lab stays deferred, foods/drinks/supplements stay
 - On the Free plan Netlify pauses every site on the team once credits run out, so keep preview traffic light.
 
 ## Done
+- 2026-12-12 Payment safety (Priority 0): supplier spend is reserved under a database lock before paying, so parallel workers cannot pass the daily limit (tested with 3 workers; without the lock they spent $110 of a $100 limit); timeouts and interrupted payments become PAYMENT_UNKNOWN and are only reconciled read-only, never paid again, owner alerted after an hour (tested: supplier charged, response lost, one payment); checkout checks the prepaid wallet for that cart (missing or stale balance never counts, stale is refreshed first; unpaid orders, in-flight payments, paid-but-unsent and pending checkouts all counted); order lines are pinned to the supplier order they went to and re-routed only after a CANCELLED (tested: without it a retry re-sent a shipped line to a second supplier); supplier funding type recorded (CJ = prepaid wallet, manual top-up; CJ has no top-up API)
+- 2026-12-12 Printify: customer's region and zip used for freight, shipping method kept and never downgraded; checkout links use SITE_URL or the request's own address instead of localhost; Cloud Run script runs migrations on the direct connection after confirming the database host, uses a dedicated least-privilege runtime account, sets SITE_URL, and stages the Stripe webhook secret after the endpoint exists
 - 2026-12-12: Owner command center (/admin/command, add to iPhone home screen from there): needs-you list with direct links, live products, suppliers, orders, supplier payments due, CJ wallet, Stripe settled vs pending, safe to take out, database use, jobs, master pause, test-all-connections, run-import link.
 - 2026-12-12: Automatic CJ supplier payment (off by default): per-order and daily caps, checks CJ before paying so nothing is paid twice, wallet reserve, waits for funds and pauses checkout when the wallet is short, low-wallet alerts. CJ tracking now reads getOrderDetail.
 - 2026-12-12: GitHub: connection check (Actions > Connection check, OK/PROBLEM only) runs before every nightly import; tests and dependency audit on every push. Cloud Run: deploy/cloudrun/setup.sh for Google Cloud Shell (Secret Manager, min 0 / max 2, Cloud Scheduler every 5 min, budget link).
@@ -39,6 +41,15 @@ new paid services, SMASH Drink Lab stays deferred, foods/drinks/supplements stay
 - [x] 2026-12-09 Free-shipping progress bar in the cart; supplier title cleanup (95 titles fixed); CJ category imports
 
 ## Next
+Order from the Dec 12 engineering directive (Priority 0 is done):
+- [ ] P1 Financial ledger: one row per real money event (Stripe charge, fee, refund, dispute, payout; supplier payment; wallet top-up), unique external id, integer cents, adjustments recorded not edited; Stripe balance-transaction sync with a cursor; reconciled vs estimated profit
+- [ ] P1 Safe to take out: subtract sales tax owed, open disputes, pending refunds, reservations, wallet top-up needs and payouts in transit; show "unavailable" when a balance cannot be verified
+- [ ] P2 Stripe test-mode run on Cloud Run: checkout, signed webhook, duplicate webhook, order, simulated supplier order and payment, tracking, refund
+- [ ] P3 One guided phone setup (database, CJ, imports, Stripe, test payment, supplier funding, hosting, test order, more suppliers, launch approval) that detects finished steps; supplier cards with Connect / Test / Enable / Import / Fund / Diagnose
+- [ ] P4 Cloud Scheduler with OIDC to a private worker endpoint instead of the shared CRON secret
+- [ ] P5 Import run records (source, workflow run, scanned, imported, updated, rejected, errors, status) instead of the cursor timestamp
+- [ ] P6 Printify and Printful: shop/store discovery, read-only checks, original SMASH designs, approval settings verified (manual approval while testing)
+- [ ] P7 AliExpress OAuth state binding and token-refresh locking; BigBuy currency rate with timestamp
 - [ ] Supplier onboarding page per supplier (status, cost, connect button, test); Printify and Printful adapters from their docs (print-on-demand needs your own designs before it adds products); check BigBuy, Gelato API terms and costs before building; Supliful stays out (supplements are held)
 - [ ] CJ cancel endpoint and returns flow against CJ docs
 - [ ] Launch verification: full test-mode order on the Cloud Run host (Stripe test card -> CJ order created unpaid -> auto-pay off -> owner check), then one approved low-cost real order

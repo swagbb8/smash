@@ -42,7 +42,9 @@ export async function POST(req: Request) {
     const discounts = prepared.discountCents > 0
       ? [{ coupon: (await withIdempotencyRetry(() => stripe.coupons.create({ amount_off: prepared.discountCents, currency: brand.currency, duration: "once", name: prepared.couponCode ?? "Discount" }, { idempotencyKey: `coupon-${key}` }))).id }]
       : undefined;
-    const site = process.env.NEXT_PUBLIC_SITE_URL ?? "http://localhost:3000";
+    // SITE_URL is read at run time (Cloud Run sets it after deploy); NEXT_PUBLIC_SITE_URL is baked in at build time.
+    // Without either, use the address this request came in on rather than localhost.
+    const site = (process.env.SITE_URL || process.env.NEXT_PUBLIC_SITE_URL || new URL(req.url).origin).replace(/\/$/, "");
     const session = await withIdempotencyRetry(() => stripe.checkout.sessions.create({
       mode: "payment",
       line_items: toStripeLineItems(prepared),

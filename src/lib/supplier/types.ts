@@ -54,6 +54,9 @@ export interface FreightQuote {
 
 export interface FreightRequest {
   destinationCountry: string;
+  /** State or province code (e.g. "CA"). Without it a supplier may quote for a default region (an estimate only). */
+  destinationRegion?: string;
+  destinationZip?: string;
   items: { externalVariantId: string; quantity: number }[];
 }
 
