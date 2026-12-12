@@ -76,3 +76,18 @@ Units restart on failure but stop after 5 failures in 2 minutes, so an unsafe co
 2. Test mode first: test card `4242 4242 4242 4242`, confirm the signed webhook shows as delivered.
 3. Going live needs, **all** of: a live key pasted in the wizard with its live tick box; `ALLOW_LIVE_STRIPE=true` set on the host; the two typed confirmations on the Launch step.
    Until then live payments and supplier orders stay off. "Revoke authorisation" turns both off again.
+
+## Google Cloud Run (planned launch host)
+
+`deploy/cloudrun/setup.sh` does the whole setup from Google Cloud Shell, which works in Safari on an iPhone:
+open https://shell.cloud.google.com/?show=terminal and paste
+`git clone https://github.com/swagbb8/smash && cd smash && bash deploy/cloudrun/setup.sh`.
+
+- Uses the existing Dockerfile and the existing Neon database (no new database).
+- Secrets go to Secret Manager; the script reads them without echoing and never writes them to disk.
+- min instances 0 (scales to zero, so the first visit after a quiet spell is slower), max 2, concurrency 40, 300 s timeout.
+- One Cloud Scheduler job calls `POST /api/cron?mode=due` every 5 minutes with the CRON_SECRET bearer token.
+  Jobs and supplier orders keep their state in the database (leases, idempotency keys, payment status), so a run that
+  is cut off is picked up by the next one. Cloud Tasks is not needed for this load; add it if order volume grows.
+- Nightly imports and tests stay on GitHub Actions (free for this public repository).
+- Google's free tier is not a guarantee: set the $5 budget alert the script prints.

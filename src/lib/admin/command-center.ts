@@ -1,0 +1,93 @@
+import type { PrismaClient } from "@prisma/client";
+import { sellableProductWhere } from "../storefront/visibility";
+import { getStripe, stripeMode } from "../payments/stripe";
+import { getAutomationSettings } from "../automation/limits";
+import { CJ_WALLET_URL } from "../automation/supplier-payments";
+
+export const LINKS = {
+  githubSecrets: "https://github.com/swagbb8/smash/settings/secrets/actions/new",
+  githubImport: "https://github.com/swagbb8/smash/actions/workflows/import.yml",
+  githubDiagnose: "https://github.com/swagbb8/smash/actions/workflows/diagnose.yml",
+  neon: "https://console.neon.tech/",
+  cjApiKey: "https://www.cjdropshipping.com/my.html#/authorize/API",
+  cjWallet: CJ_WALLET_URL,
+  stripe: "https://dashboard.stripe.com/",
+} as const;
+
+/**
+ * Stripe balance, read-only. "available" has settled and can be paid out; "pending" is paid by customers but not
+ * settled yet. Null when Stripe is not set up, or a live key is present but live payments are not switched on.
+ */
+async function stripeBalance(allowLive: boolean): Promise<{ availableCents: number; pendingCents: number } | null> {
+  if (stripeMode() === "none") return null;
+  try {
+    const b = await getStripe({ allowLive }).balance.retrieve();
+    const usd = (xs: { amount: number; currency: string }[]) => xs.filter((x) => x.currency === "usd").reduce((n, x) => n + x.amount, 0);
+    return { availableCents: usd(b.available), pendingCents: usd(b.pending) };
+  } catch { return null; }
+}
+
+export type OwnerAction = { id: string; title: string; why: string; href: string; button: string; external: boolean };
+
+/** Everything the phone dashboard shows, from the database plus read-only supplier and Stripe state. No secrets. */
+export async function commandCenter(db: PrismaClient, now = new Date()) {
+  const dayAgo = new Date(now.getTime() - 86_400_000);
+  const monthAgo = new Date(now.getTime() - 30 * 86_400_000);
+  const [settings, controls, liveProducts, suppliers, ordersByStatus, owed, profit, openAlerts, nightly, dbSize, jobs] = await Promise.all([
+    getAutomationSettings(db),
+    db.controlSettings.findUnique({ where: { id: "singleton" } }),
+    db.product.count({ where: sellableProductWhere() }),
+    db.supplier.findMany({ where: { code: { not: "mock" } }, select: { code: true, name: true, enabled: true, connectionStatus: true, walletCents: true, walletCheckedAt: true }, orderBy: { code: "asc" } }),
+    db.order.groupBy({ by: ["status"], _count: { _all: true } }),
+    db.supplierOrder.groupBy({ by: ["paymentStatus"], where: { paymentStatus: { in: ["UNPAID", "AWAITING_FUNDS", "MANUAL", "PAYING"] } }, _sum: { costCents: true }, _count: { _all: true } }),
+    db.orderProfit.aggregate({ where: { estimatedAt: { gte: monthAgo } }, _sum: { estRevenueCents: true, estProfitCents: true }, _count: { _all: true } }),
+    db.automationAlert.count({ where: { resolvedAt: null } }),
+    db.discoveryCursor.findFirst({ where: { updatedAt: { gte: new Date(now.getTime() - 36 * 3_600_000) } }, select: { updatedAt: true } }),
+    db.$queryRaw<{ size: bigint }[]>`SELECT pg_database_size(current_database()) AS size`,
+    db.jobState.findMany({ select: { job: true, paused: true, lastSuccessAt: true, lastStatus: true } }),
+  ]);
+  const connected = suppliers.filter((s) => s.enabled && s.connectionStatus === "CONNECTED");
+  const cj = suppliers.find((s) => s.code === "cj");
+  const owedCents = owed.reduce((n, r) => n + (r._sum.costCents ?? 0), 0);
+  const mode = stripeMode();
+  const dbBytes = Number(dbSize[0]?.size ?? 0);
+
+  const actions: OwnerAction[] = [];
+  if (!nightly) actions.push({ id: "github", title: "Turn on the nightly import", why: "Add DATABASE_URL and CJ_API_KEY as GitHub secrets. It then adds products every night for free, without Claude.", href: LINKS.githubSecrets, button: "Open GitHub secrets", external: true });
+  if (mode === "none" || (mode === "test" && !controls?.liveCheckoutEnabled)) actions.push({ id: "stripe", title: "Finish Stripe activation", why: "Stripe needs your identity, bank and 2-step login before live payments. Only you can enter those.", href: LINKS.stripe, button: "Open Stripe", external: true });
+  if (cj && cj.walletCents !== null && cj.walletCents < settings.supplierReserveCents + owedCents) actions.push({ id: "wallet", title: "Top up the CJ wallet", why: `Wallet $${((cj.walletCents ?? 0) / 100).toFixed(2)} is below what's owed plus your $${(settings.supplierReserveCents / 100).toFixed(2)} reserve.`, href: LINKS.cjWallet, button: "Open CJ wallet", external: true });
+  if (openAlerts > 0) actions.push({ id: "alerts", title: `${openAlerts} problem${openAlerts === 1 ? "" : "s"} to look at`, why: "Automation found things that need a decision.", href: "/admin/automation#alerts", button: "View problems", external: false });
+
+  // Money to hold back before paying yourself: refund allowance on recent orders (the 45-day return window) plus
+  // supplier orders still unpaid when they are paid from Stripe money. Revenue is not profit.
+  const refundHold = await db.orderProfit.aggregate({ where: { estimatedAt: { gte: new Date(now.getTime() - 45 * 86_400_000) } }, _sum: { estRefundAllowanceCents: true } });
+  const stripe = await stripeBalance(!!controls?.liveCheckoutEnabled);
+  const holdBackCents = (refundHold._sum.estRefundAllowanceCents ?? 0) + owedCents;
+  const safeToTakeCents = stripe ? Math.max(0, stripe.availableCents - holdBackCents) : null;
+
+  return {
+    stripe,
+    holdBackCents,
+    safeToTakeCents,
+    killed: !!controls?.emergencyShutdown,
+    liveCheckout: !!controls?.liveCheckoutEnabled,
+    supplierOrders: !!controls?.supplierOrdersEnabled,
+    autoPay: settings.autoPaySupplierOrders,
+    reserveCents: settings.supplierReserveCents,
+    liveProducts,
+    suppliers: { all: suppliers.length, connected: connected.length, list: suppliers },
+    cjWalletCents: cj?.walletCents ?? null,
+    cjWalletCheckedAt: cj?.walletCheckedAt ?? null,
+    owed: { cents: owedCents, count: owed.reduce((n, r) => n + r._count._all, 0) },
+    orders: Object.fromEntries(ordersByStatus.map((r) => [r.status, r._count._all])) as Record<string, number>,
+    last30: { orders: profit._count._all, revenueCents: profit._sum.estRevenueCents ?? 0, profitCents: profit._sum.estProfitCents ?? 0 },
+    stripeMode: mode,
+    openAlerts,
+    nightlyRanAt: nightly?.updatedAt ?? null,
+    dbBytes,
+    dbCapBytes: 1024 * 1024 * 1024,
+    jobs,
+    actions,
+    newToday: await db.product.count({ where: { ...sellableProductWhere(), createdAt: { gte: dayAgo } } }),
+  };
+}

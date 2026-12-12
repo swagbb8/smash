@@ -7,6 +7,7 @@ import type {
   SupplierProductDetail,
   SupplierProductSummary,
   SupplierTracking,
+  SupplierOrderStatusView,
 } from "../types";
 import { SupplierError } from "../types";
 import { CJClient } from "./client";
@@ -18,6 +19,7 @@ import { CJClient } from "./client";
  *   GET  /product/listV2            (keyWord, page, size, categoryId, countryCode)
  *   GET  /product/query             (pid | productSku | variantSku, countryCode)
  *   GET  /product/stock/getInventoryByPid (pid) — per-variant stock by warehouse country, for China-warehouse items
+ *   GET  /shopping/pay/getBalance, POST /shopping/pay/payBalanceV2, GET /shopping/order/getOrderDetail
  *   POST /logistic/freightCalculate (startCountryCode, endCountryCode, products[{vid, quantity}])
  *   POST /shopping/order/createOrderV2 (payType=3 = create only, no balance charge)
  *
@@ -135,7 +137,7 @@ export class CJAdapter implements SupplierAdapter {
   async createOrder(req: SupplierOrderRequest): Promise<SupplierOrderResult> {
     // payType=3: create the order without charging the CJ balance. Spending is authorised separately
     // by the controls layer before this method is reached.
-    const res = await this.client.post<{ orderId: string; actualPayment?: number; orderStatus?: string }>(
+    const res = await this.client.post<{ orderId: string; shipmentOrderId?: string; actualPayment?: number; orderStatus?: string }>(
       "/shopping/order/createOrderV2",
       {
         orderNumber: req.orderNumber,
@@ -157,11 +159,44 @@ export class CJAdapter implements SupplierAdapter {
       externalOrderId: res.data.orderId,
       costCents: Math.round((res.data.actualPayment ?? 0) * 100),
       status: "SUBMITTED",
+      ...(res.data.shipmentOrderId ? { paymentRef: res.data.shipmentOrderId } : {}),
     };
   }
 
-  async getTracking(_externalOrderId: string): Promise<SupplierTracking | null> {
-    throw new SupplierError("CJ tracking endpoint not yet verified against docs", "cj", false);
+  /** GET /shopping/pay/getBalance: data.amount is the wallet balance in USD. */
+  async getBalance(): Promise<{ availableCents: number }> {
+    const res = await this.client.get<{ amount?: number | null; freezeAmount?: number | null } | null>("/shopping/pay/getBalance");
+    const amount = res.data?.amount ?? 0;
+    const frozen = res.data?.freezeAmount ?? 0;
+    return { availableCents: Math.max(0, Math.round((amount - frozen) * 100)) };
+  }
+
+  /** POST /shopping/pay/payBalanceV2 { shipmentOrderId }: pays an order created with payType=3 from the CJ wallet. */
+  async payOrder(paymentRef: string): Promise<void> {
+    await this.client.post<null>("/shopping/pay/payBalanceV2", { shipmentOrderId: paymentRef });
+  }
+
+  /** GET /shopping/order/getOrderDetail?orderId: UNSHIPPED, SHIPPED and DELIVERED mean CJ has been paid. */
+  async getOrderStatus(externalOrderId: string): Promise<SupplierOrderStatusView | null> {
+    const res = await this.client.get<{ orderStatus?: string; trackNumber?: string | null; logisticName?: string | null; trackingUrl?: string | null } | null>(
+      `/shopping/order/getOrderDetail?${new URLSearchParams({ orderId: externalOrderId })}`,
+    );
+    if (!res.data?.orderStatus) return null;
+    const status = res.data.orderStatus.toUpperCase();
+    return {
+      status,
+      paid: ["UNSHIPPED", "PENDING", "PROCESSING", "SHIPPED", "DELIVERED"].includes(status),
+      trackingNumber: res.data.trackNumber ?? null,
+      carrier: res.data.logisticName ?? null,
+      trackingUrl: res.data.trackingUrl ?? null,
+    };
+  }
+
+  async getTracking(externalOrderId: string): Promise<SupplierTracking | null> {
+    const v = await this.getOrderStatus(externalOrderId);
+    if (!v) return null;
+    const status = v.status === "DELIVERED" ? "DELIVERED" : v.status === "SHIPPED" ? "SHIPPED" : v.status === "CANCELLED" ? "CANCELLED" : "PENDING";
+    return { externalOrderId, status, trackingNumber: v.trackingNumber ?? undefined, carrier: v.carrier ?? undefined } as SupplierTracking;
   }
 
   async cancelOrder(_externalOrderId: string): Promise<void> {

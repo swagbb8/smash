@@ -1,6 +1,6 @@
 # SMASH project state (single page; update when something material changes)
 
-Last updated: 2026-12-12. Master prompt: docs/master-prompt/MASTER_PROMPT.txt.
+Last updated: 2026-12-12 (afternoon). Master prompt: docs/master-prompt/MASTER_PROMPT.txt.
 
 ## Live facts
 - Code: github.com/swagbb8/smash (public; no secrets in it), branch `integration` pushed to `main`.
@@ -27,7 +27,8 @@ Last updated: 2026-12-12. Master prompt: docs/master-prompt/MASTER_PROMPT.txt.
   secrets DATABASE_URL (Neon, unpooled) and CJ_API_KEY.
 - Netlify `cron-tick` (stock/price sync, fulfilment, kits): runs only on a production deploy, so paused until launch.
 - Daily Claude upgrade run (send_later chain, 8:17 am): small improvements; kept lean on credits.
-- Emergency pause: Admin > Automation (works from the phone).
+- Owner command center: /admin/command (master pause, test all, needs-you list). Add it to the iPhone home screen from Safari's Share menu.
+- Supplier auto-pay from the CJ wallet: built, off until the owner turns it on in the command center.
 
 ## Roadmap
 - Now to launch: GitHub secrets; supplier sign-ups; Stripe activation; Cloud Run host; real test order; go live.

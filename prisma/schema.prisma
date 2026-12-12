@@ -32,6 +32,15 @@ enum OrderStatus {
   EXPIRED // checkout session expired before payment (distinct from FAILED, a payment that did not complete)
 }
 
+// Paying the supplier for an order that was created unpaid (CJ payType=3). Null: this supplier bills another way.
+enum SupplierPaymentStatus {
+  UNPAID // waiting for automatic payment, or for the owner to pay in the supplier's site
+  PAYING // a payment call is in flight (a stale row is re-checked with the supplier before any retry)
+  PAID
+  AWAITING_FUNDS // supplier wallet too low; waits for a top-up
+  MANUAL // over a limit or failed repeatedly; the owner decides
+}
+
 enum SupplierOrderStatus {
   PENDING
   SUBMITTED
@@ -42,41 +51,43 @@ enum SupplierOrderStatus {
 }
 
 model Supplier {
-  id        String   @id @default(cuid())
-  code      String   @unique // e.g. "cj", "mock"
-  name      String
-  enabled   Boolean  @default(false)
-  createdAt DateTime @default(now())
-  kind      String   @default("API") // API | FEED | MOCK
-  connectionStatus String @default("NOT_CONFIGURED") // NOT_CONFIGURED | CREDENTIALS_SAVED | CONNECTED | ERROR
-  encryptedCredentials String? // AES-256-GCM envelope; never returned to the browser
-  lastTestAt      DateTime?
-  lastTestMessage String?
-  autoSyncMinutes Int      @default(0) // 0 = manual only
-  lastImportAt    DateTime?
-  lastImportSummary String?
-  lastSyncAt      DateTime?
-  availableProductCount Int @default(0)
-  importCursor    String?   // opaque adapter cursor; null = start (or finished)
-  importCursorAt  DateTime?
-  lastTestOk      Boolean?
-  listings  SupplierListing[]
-  orders    SupplierOrder[]
-  reliability SupplierReliability?
-  claims    SupplierClaim[]
+  id                    String               @id @default(cuid())
+  code                  String               @unique // e.g. "cj", "mock"
+  name                  String
+  enabled               Boolean              @default(false)
+  createdAt             DateTime             @default(now())
+  kind                  String               @default("API") // API | FEED | MOCK
+  connectionStatus      String               @default("NOT_CONFIGURED") // NOT_CONFIGURED | CREDENTIALS_SAVED | CONNECTED | ERROR
+  encryptedCredentials  String? // AES-256-GCM envelope; never returned to the browser
+  lastTestAt            DateTime?
+  lastTestMessage       String?
+  autoSyncMinutes       Int                  @default(0) // 0 = manual only
+  lastImportAt          DateTime?
+  lastImportSummary     String?
+  lastSyncAt            DateTime?
+  availableProductCount Int                  @default(0)
+  importCursor          String? // opaque adapter cursor; null = start (or finished)
+  importCursorAt        DateTime?
+  lastTestOk            Boolean?
+  listings              SupplierListing[]
+  orders                SupplierOrder[]
+  reliability           SupplierReliability?
+  claims                SupplierClaim[]
+  walletCents           Int? // last known supplier wallet balance (CJ getBalance)
+  walletCheckedAt       DateTime?
 }
 
 model SupplierReliability {
-  id             String   @id @default(cuid())
-  supplierId     String   @unique
-  supplier       Supplier @relation(fields: [supplierId], references: [id])
-  score          Float    @default(0.5) // 0..1
-  ordersCount    Int      @default(0)
-  onTimeCount    Int      @default(0)
-  failureCount   Int      @default(0)
-  updatedAt      DateTime @updatedAt
+  id                  String    @id @default(cuid())
+  supplierId          String    @unique
+  supplier            Supplier  @relation(fields: [supplierId], references: [id])
+  score               Float     @default(0.5) // 0..1
+  ordersCount         Int       @default(0)
+  onTimeCount         Int       @default(0)
+  failureCount        Int       @default(0)
+  updatedAt           DateTime  @updatedAt
   // Reliability score inputs over the scoring window (see src/lib/automation/reliability.ts)
-  scorePct            Int?      // 0..100, null until enough data
+  scorePct            Int? // 0..100, null until enough data
   apiCalls            Int       @default(0)
   apiErrors           Int       @default(0)
   lateShipments       Int       @default(0)
@@ -90,81 +101,81 @@ model SupplierReliability {
 }
 
 model Category {
-  id        String    @id @default(cuid())
-  slug      String    @unique
-  name      String
-  parentId  String?
-  parent    Category? @relation("CategoryTree", fields: [parentId], references: [id])
-  children  Category[] @relation("CategoryTree")
-  products  Product[]
-  mappings  CategoryMapping[]
+  id             String            @id @default(cuid())
+  slug           String            @unique
+  name           String
+  parentId       String?
+  parent         Category?         @relation("CategoryTree", fields: [parentId], references: [id])
+  children       Category[]        @relation("CategoryTree")
+  products       Product[]
+  mappings       CategoryMapping[]
   ingestibleKind String? // FOOD | SUPPLEMENT | ENERGY_DRINK | PET_FOOD; inherited by descendants without their own value
-  sortOrder Int       @default(0)
-  blurb     String?   // short department description shown on the department page
+  sortOrder      Int               @default(0)
+  blurb          String? // short department description shown on the department page
 }
 
 // Canonical sellable product (one per duplicate-cluster)
 model Product {
-  id          String   @id @default(cuid())
-  slug        String   @unique
-  title       String
-  description String   @default("")
-  brand       String?
-  categoryId  String?
-  category    Category? @relation(fields: [categoryId], references: [id])
-  dedupeKey   String   @unique // normalized fingerprint
-  imageUrls   String[] @default([])
-  published   Boolean  @default(false)
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
-  variants    Variant[]
-  listings    SupplierListing[]
-  orderItems  OrderItem[]
-  wishlist    WishlistItem[]
-  reviews     Review[]
-  kitItems    KitItem[]
-  trendScore  Float    @default(0)
-  discountPercent Int   @default(0)
+  id                  String                   @id @default(cuid())
+  slug                String                   @unique
+  title               String
+  description         String                   @default("")
+  brand               String?
+  categoryId          String?
+  category            Category?                @relation(fields: [categoryId], references: [id])
+  dedupeKey           String                   @unique // normalized fingerprint
+  imageUrls           String[]                 @default([])
+  published           Boolean                  @default(false)
+  createdAt           DateTime                 @default(now())
+  updatedAt           DateTime                 @updatedAt
+  variants            Variant[]
+  listings            SupplierListing[]
+  orderItems          OrderItem[]
+  wishlist            WishlistItem[]
+  reviews             Review[]
+  kitItems            KitItem[]
+  trendScore          Float                    @default(0)
+  discountPercent     Int                      @default(0)
   // --- Compliance (see src/lib/compliance). A product is sellable only when complianceStatus = CLEARED. ---
-  complianceStatus   String    @default("CLEARED") // CLEARED | HELD (admin review queue) | BLOCKED (never-sell rule) | QUARANTINED (recall match)
-  complianceReasons  Json?     // [{ source, code, message }] from the last evaluation
+  complianceStatus    String                   @default("CLEARED") // CLEARED | HELD (admin review queue) | BLOCKED (never-sell rule) | QUARANTINED (recall match)
+  complianceReasons   Json? // [{ source, code, message }] from the last evaluation
   complianceCheckedAt DateTime?
-  ingestibleKind     String?   // FOOD | SUPPLEMENT | ENERGY_DRINK | PET_FOOD; null for general merchandise
-  ingredients        String?
-  allergens          String[]  @default([])
-  allergensDeclared  Boolean   @default(false) // true = an allergen statement was verified, even if the list is empty
-  netQuantity        String?   // e.g. "16 oz (454 g)"
-  manufacturer       String?
-  importerName       String?
-  countryOfOrigin    String?
-  caffeineMg         Int?      // per serving
-  caffeineDeclared   Boolean   @default(false) // true = a caffeine statement exists (0 mg is a valid statement)
-  ageRestriction     Int?      // minimum purchaser age (e.g. 18, 21); null = none
-  ageReviewed        Boolean   @default(false) // owner or import decided the age flag
-  supplementFacts    Json?     // { servingSize, servingsPerContainer, rows: [{ name, amount, dailyValue }] } (Supplement/Nutrition Facts)
-  factsPanelUrl      String?   // image of the facts panel, alternative to supplementFacts
-  disclaimerText     String?   // FDA-style supplement disclaimer, shown on the product page
-  prop65Warning      String?   // California Proposition 65 warning text, when the owner has determined one applies
-  safetyWarnings     String?
-  directions         String?
-  upc                String?   // GTIN digits only
-  brandKey           String?   // normalised brand for recall matching
-  taxCode            String?   // Stripe product tax code (txcd_########); null = account default
-  quarantinedAt      DateTime?
-  quarantineReason   String?
-  complianceCases    ComplianceCase[]
+  ingestibleKind      String? // FOOD | SUPPLEMENT | ENERGY_DRINK | PET_FOOD; null for general merchandise
+  ingredients         String?
+  allergens           String[]                 @default([])
+  allergensDeclared   Boolean                  @default(false) // true = an allergen statement was verified, even if the list is empty
+  netQuantity         String? // e.g. "16 oz (454 g)"
+  manufacturer        String?
+  importerName        String?
+  countryOfOrigin     String?
+  caffeineMg          Int? // per serving
+  caffeineDeclared    Boolean                  @default(false) // true = a caffeine statement exists (0 mg is a valid statement)
+  ageRestriction      Int? // minimum purchaser age (e.g. 18, 21); null = none
+  ageReviewed         Boolean                  @default(false) // owner or import decided the age flag
+  supplementFacts     Json? // { servingSize, servingsPerContainer, rows: [{ name, amount, dailyValue }] } (Supplement/Nutrition Facts)
+  factsPanelUrl       String? // image of the facts panel, alternative to supplementFacts
+  disclaimerText      String? // FDA-style supplement disclaimer, shown on the product page
+  prop65Warning       String? // California Proposition 65 warning text, when the owner has determined one applies
+  safetyWarnings      String?
+  directions          String?
+  upc                 String? // GTIN digits only
+  brandKey            String? // normalised brand for recall matching
+  taxCode             String? // Stripe product tax code (txcd_########); null = account default
+  quarantinedAt       DateTime?
+  quarantineReason    String?
+  complianceCases     ComplianceCase[]
   complianceOverrides ComplianceOverride[]
-  recallMatches      RecallMatch[]
+  recallMatches       RecallMatch[]
   // Generated column (title, brand, description), maintained by Postgres. Defined in migration
   // 20261207100000_fulltext_search. Read and matched only via raw SQL in storefront/search.ts.
   // Known Prisma limit: migrate diff also proposes "ALTER COLUMN searchVector DROP DEFAULT", which Postgres
   // rejects for generated columns. Do not apply it; write future migrations by hand.
-  searchVector    Unsupported("tsvector")?
+  searchVector        Unsupported("tsvector")?
   // Lowest Variant.priceCents of this product. Maintained by Postgres triggers on Variant (migration
   // 20261207210000_scale_indexes); the app never writes it. Read only by the price sorts in storefront/search.ts.
   // That migration also adds partial indexes (published products only) that schema.prisma cannot express:
   // (minPriceCents ASC, id), (minPriceCents DESC, id), (trendScore DESC, id), and Variant(priceCents, productId).
-  minPriceCents   Int?
+  minPriceCents       Int?
 
   @@index([categoryId, published])
   @@index([complianceStatus])
@@ -195,21 +206,21 @@ model Variant {
 
 // One supplier's offer for a canonical product
 model SupplierListing {
-  id             String        @id @default(cuid())
-  supplierId     String
-  supplier       Supplier      @relation(fields: [supplierId], references: [id])
-  productId      String
-  product        Product       @relation(fields: [productId], references: [id], onDelete: Cascade)
-  externalId     String        // supplier's product id
-  supplierCategory String?     // raw category string from the supplier, used by the category mapping queue
-  status         ListingStatus @default(PENDING)
-  costCents      Int           @default(0) // cheapest verified landed cost
-  shippingCents  Int           @default(0)
-  deliveryDaysMin Int?
-  deliveryDaysMax Int?
-  lastCheckedAt   DateTime?
-  rawPayload      Json?
-  variants        SupplierVariant[]
+  id               String            @id @default(cuid())
+  supplierId       String
+  supplier         Supplier          @relation(fields: [supplierId], references: [id])
+  productId        String
+  product          Product           @relation(fields: [productId], references: [id], onDelete: Cascade)
+  externalId       String // supplier's product id
+  supplierCategory String? // raw category string from the supplier, used by the category mapping queue
+  status           ListingStatus     @default(PENDING)
+  costCents        Int               @default(0) // cheapest verified landed cost
+  shippingCents    Int               @default(0)
+  deliveryDaysMin  Int?
+  deliveryDaysMax  Int?
+  lastCheckedAt    DateTime?
+  rawPayload       Json?
+  variants         SupplierVariant[]
 
   @@unique([supplierId, externalId])
 }
@@ -228,16 +239,16 @@ model SupplierVariant {
 }
 
 model Customer {
-  id           String   @id @default(cuid())
-  email        String   @unique
-  name         String?
-  passwordHash String?  // scrypt, see src/lib/accounts/password.ts
+  id              String            @id @default(cuid())
+  email           String            @unique
+  name            String?
+  passwordHash    String? // scrypt, see src/lib/accounts/password.ts
   emailVerifiedAt DateTime? // set when the customer proves control of the address (verification or reset link)
-  createdAt    DateTime @default(now())
-  authTokens   AuthToken[]
-  orders       Order[]
-  sessions     CustomerSession[]
-  subscriptions Subscription[]
+  createdAt       DateTime          @default(now())
+  authTokens      AuthToken[]
+  orders          Order[]
+  sessions        CustomerSession[]
+  subscriptions   Subscription[]
 }
 
 model Coupon {
@@ -261,9 +272,9 @@ model Coupon {
 // One daily-spin result per visitor per day. The prize is a real single-use coupon.
 model SpinResult {
   id         String   @id @default(cuid())
-  visitorKey String   // SHA-256 of the visitor cookie id
-  ipHash     String   // SHA-256 of the client address, to limit spins per network per day
-  day        String   // UTC date, YYYY-MM-DD
+  visitorKey String // SHA-256 of the visitor cookie id
+  ipHash     String // SHA-256 of the client address, to limit spins per network per day
+  day        String // UTC date, YYYY-MM-DD
   percent    Int
   couponCode String
   createdAt  DateTime @default(now())
@@ -382,26 +393,31 @@ model OrderItem {
 
 // Idempotent record: one per (order, supplier). Unique key prevents double submission.
 model SupplierOrder {
-  id                String              @id @default(cuid())
+  id                String                 @id @default(cuid())
   orderId           String
-  order             Order               @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  order             Order                  @relation(fields: [orderId], references: [id], onDelete: Cascade)
   supplierId        String
-  supplier          Supplier            @relation(fields: [supplierId], references: [id])
-  idempotencyKey    String              @unique // `${orderId}:${supplierCode}`
-  status            SupplierOrderStatus @default(PENDING)
+  supplier          Supplier               @relation(fields: [supplierId], references: [id])
+  idempotencyKey    String                 @unique // `${orderId}:${supplierCode}`
+  status            SupplierOrderStatus    @default(PENDING)
   externalOrderId   String?
-  costCents         Int                 @default(0) // total charged by the supplier, freight included
-  shippingCents     Int                 @default(0) // freight portion of costCents
+  costCents         Int                    @default(0) // total charged by the supplier, freight included
+  shippingCents     Int                    @default(0) // freight portion of costCents
   trackingNumber    String?
   carrier           String?
   lastError         String?
-  attempts          Int                 @default(0) // failed submission attempts so far
+  attempts          Int                    @default(0) // failed submission attempts so far
   nextAttemptAt     DateTime? // earliest time the worker may retry a failed submission
   flaggedAt         DateTime? // set once retries are exhausted; the owner must act
   trackingStatus    String? // supplier's own tracking status, as returned by getTracking
   trackingCheckedAt DateTime?
-  createdAt         DateTime            @default(now())
-  updatedAt         DateTime            @updatedAt
+  paymentRef        String? // supplier's payment handle (CJ shipmentOrderId)
+  paymentStatus     SupplierPaymentStatus?
+  paymentAttempts   Int                    @default(0)
+  paymentError      String?
+  paidAt            DateTime?
+  createdAt         DateTime               @default(now())
+  updatedAt         DateTime               @updatedAt
 
   @@unique([orderId, supplierId])
 }
@@ -785,8 +801,8 @@ model SupportMessage {
 model CategoryMapping {
   id           String    @id @default(cuid())
   supplierCode String
-  sourceKey    String    // normalised supplier category (lowercase, alphanumerics and single spaces)
-  sourceLabel  String    // first raw spelling seen
+  sourceKey    String // normalised supplier category (lowercase, alphanumerics and single spaces)
+  sourceLabel  String // first raw spelling seen
   categoryId   String?
   category     Category? @relation(fields: [categoryId], references: [id], onDelete: SetNull)
   ignored      Boolean   @default(false) // owner decided never to import this supplier category
@@ -806,9 +822,9 @@ model ComplianceCase {
   id         String    @id @default(cuid())
   productId  String
   product    Product   @relation(fields: [productId], references: [id], onDelete: Cascade)
-  kind       String    // INGESTIBLE | NEVER_SELL | RECALL | CATEGORY
+  kind       String // INGESTIBLE | NEVER_SELL | RECALL | CATEGORY
   status     String    @default("OPEN") // OPEN | RESOLVED | DISMISSED
-  reasons    Json      // [{ code, message, severity? }]
+  reasons    Json // [{ code, message, severity? }]
   openedAt   DateTime  @default(now())
   updatedAt  DateTime  @updatedAt
   resolvedAt DateTime?
@@ -837,22 +853,22 @@ model ComplianceOverride {
 
 // A regulator recall or enforcement record, normalised from openFDA or CPSC. Unique per (source, externalId).
 model RecallNotice {
-  id          String   @id @default(cuid())
-  source      String   // OPENFDA_FOOD | OPENFDA_DRUG | OPENFDA_DEVICE | CPSC
-  externalId  String   // FDA recall_number or CPSC RecallNumber
-  title       String
-  firm        String?  // recalling firm, manufacturer or importer
-  productText String   // product description(s) used for matching
-  reason      String   @default("")
+  id             String        @id @default(cuid())
+  source         String // OPENFDA_FOOD | OPENFDA_DRUG | OPENFDA_DEVICE | CPSC
+  externalId     String // FDA recall_number or CPSC RecallNumber
+  title          String
+  firm           String? // recalling firm, manufacturer or importer
+  productText    String // product description(s) used for matching
+  reason         String        @default("")
   classification String? // FDA class
-  status      String?  // FDA status (Ongoing, Completed, Terminated, ...); null for CPSC
-  upcs        String[] @default([])
-  url         String?
-  recalledAt  DateTime?
-  raw         Json?
-  firstSeenAt DateTime @default(now())
-  updatedAt   DateTime @updatedAt
-  matches     RecallMatch[]
+  status         String? // FDA status (Ongoing, Completed, Terminated, ...); null for CPSC
+  upcs           String[]      @default([])
+  url            String?
+  recalledAt     DateTime?
+  raw            Json?
+  firstSeenAt    DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+  matches        RecallMatch[]
 
   @@unique([source, externalId])
   @@index([recalledAt])
@@ -864,9 +880,9 @@ model RecallMatch {
   notice     RecallNotice @relation(fields: [noticeId], references: [id], onDelete: Cascade)
   productId  String
   product    Product      @relation(fields: [productId], references: [id], onDelete: Cascade)
-  confidence String       // HIGH | MEDIUM | LOW
-  matchedOn  String[]     // UPC | BRAND | TITLE
-  status     String       // QUARANTINED | POSSIBLE | DISMISSED | CONFIRMED
+  confidence String // HIGH | MEDIUM | LOW
+  matchedOn  String[] // UPC | BRAND | TITLE
+  status     String // QUARANTINED | POSSIBLE | DISMISSED | CONFIRMED
   note       String?
   createdAt  DateTime     @default(now())
   resolvedAt DateTime?
@@ -879,7 +895,7 @@ model RecallMatch {
 // Messages for the owner. Shown on the admin overview and the Compliance page until marked read.
 model ComplianceNotice {
   id        String    @id @default(cuid())
-  kind      String    // RECALL_QUARANTINE | RECALL_POSSIBLE | RECALL_FEED_ERROR | REVIEW_QUEUE
+  kind      String // RECALL_QUARANTINE | RECALL_POSSIBLE | RECALL_FEED_ERROR | REVIEW_QUEUE
   title     String
   body      String    @default("")
   link      String?
@@ -900,10 +916,10 @@ model JobState {
   nextRunAt           DateTime?
   lastRunAt           DateTime?
   lastSuccessAt       DateTime?
-  lastStatus          String?              // SUCCEEDED | FAILED | DEAD
+  lastStatus          String? // SUCCEEDED | FAILED | DEAD
   lastError           String?
   consecutiveFailures Int       @default(0)
-  deadLetteredAt      DateTime?            // set when retries are exhausted; automatic runs stop until the owner retries
+  deadLetteredAt      DateTime? // set when retries are exhausted; automatic runs stop until the owner retries
   leaseOwner          String?
   leaseExpiresAt      DateTime?
   heartbeatAt         DateTime?
@@ -915,7 +931,7 @@ model JobState {
 model JobRun {
   id          String    @id @default(cuid())
   job         String
-  status      String    // RUNNING | SUCCEEDED | FAILED | ABANDONED (lease expired, process died) | SKIPPED
+  status      String // RUNNING | SUCCEEDED | FAILED | ABANDONED (lease expired, process died) | SKIPPED
   attempt     Int       @default(1)
   trigger     String    @default("worker") // worker | cron | manual
   owner       String?
@@ -925,6 +941,7 @@ model JobRun {
   durationMs  Int?
   error       String?
   result      Json?
+
   @@index([job, startedAt])
   @@index([status])
 }
@@ -932,10 +949,10 @@ model JobRun {
 // Owner-visible alert, e.g. a job failing repeatedly or a stuck order. dedupeKey keeps one open alert per problem.
 model AutomationAlert {
   id             String    @id @default(cuid())
-  kind           String    // job.failing | job.dead | order.stuck | supplier-order.stuck | lease.recovered | ...
+  kind           String // job.failing | job.dead | order.stuck | supplier-order.stuck | lease.recovered | ...
   severity       String    @default("warning") // info | warning | needs_attention
-  notifyOwner    Boolean   @default(false)     // handed to owner-notify.ts (email outbox) when opened
-  emailedAt      DateTime?                     // set by the notifications outbox once sent
+  notifyOwner    Boolean   @default(false) // handed to owner-notify.ts (email outbox) when opened
+  emailedAt      DateTime? // set by the notifications outbox once sent
   dedupeKey      String
   subject        String
   message        String
@@ -945,6 +962,7 @@ model AutomationAlert {
   occurrences    Int       @default(1)
   resolvedAt     DateTime?
   acknowledgedAt DateTime?
+
   @@index([resolvedAt, createdAt])
   @@index([dedupeKey])
   @@index([severity, resolvedAt])
@@ -956,10 +974,11 @@ model DiscoveryCursor {
   supplier    String
   keyword     String    @default("")
   nextPage    Int       @default(1)
-  scanned     Int       @default(0)  // products read in the current pass
-  passes      Int       @default(0)  // completed full passes
-  completedAt DateTime?              // end of the last full pass; a new pass starts only after the rescan interval
+  scanned     Int       @default(0) // products read in the current pass
+  passes      Int       @default(0) // completed full passes
+  completedAt DateTime? // end of the last full pass; a new pass starts only after the rescan interval
   updatedAt   DateTime  @updatedAt
+
   @@unique([supplier, keyword])
 }
 
@@ -967,8 +986,9 @@ model DiscoveryCursor {
 model RateWindow {
   supplier    String
   windowStart DateTime
-  used        Int       @default(0)
-  errors      Int       @default(0)  // failed supplier calls in this window (reliability score input)
+  used        Int      @default(0)
+  errors      Int      @default(0) // failed supplier calls in this window (reliability score input)
+
   @@id([supplier, windowStart])
 }
 
@@ -983,6 +1003,7 @@ model SupplierJobState {
   lastError           String?
   lastSuccessAt       DateTime?
   updatedAt           DateTime  @updatedAt
+
   @@id([job, supplier])
 }
 
@@ -990,21 +1011,23 @@ model SupplierJobState {
 model AutomationSettings {
   id                          String   @id @default("singleton")
   maxSupplierSpendPerDayCents Int      @default(10000) // $100
-  maxSpendPerOrderCents       Int      @default(5000)  // $50
+  maxSpendPerOrderCents       Int      @default(5000) // $50
   maxOrdersPerHour            Int      @default(5)
   maxPriceChangePct           Float    @default(15)
   maxNewProductsPerDay        Int      @default(500)
   jobEnabled                  Json     @default("{}") // { "<job>": false } = switched off; mirrored to JobState.paused
-  supplierSuspendBelowScore   Int      @default(60)   // 0..100
-  supplierMinSample           Int      @default(5)    // orders needed before a supplier can be suspended
+  supplierSuspendBelowScore   Int      @default(60) // 0..100
+  supplierMinSample           Int      @default(5) // orders needed before a supplier can be suspended
   lateShipmentDays            Int      @default(5)
+  autoPaySupplierOrders       Boolean  @default(false) // pay supplier orders from the supplier wallet automatically
+  supplierReserveCents        Int      @default(2000) // keep at least this much in the supplier wallet
   updatedAt                   DateTime @updatedAt
 }
 
 // An order held by an automation limit (status AWAITING_APPROVAL) and the owner's approval.
 model OrderApproval {
   orderId    String    @id
-  limit      String    // spend-per-order | spend-per-day | orders-per-hour
+  limit      String // spend-per-order | spend-per-day | orders-per-hour
   detail     String
   heldAt     DateTime  @default(now())
   approvedAt DateTime?
@@ -1029,7 +1052,7 @@ model ImportProgress {
   lastRunAt           DateTime?
   lastRunScanned      Int       @default(0)
   lastRunMs           Int       @default(0)
-  totalReported       Int?      // only when the supplier API reports a catalogue size
+  totalReported       Int? // only when the supplier API reports a catalogue size
   lastPassRatePerMin  Float?
   lastPassCompletedAt DateTime?
   updatedAt           DateTime  @updatedAt
@@ -1037,21 +1060,23 @@ model ImportProgress {
 
 // ---- Notifications: transactional outbox, suppression list, provider settings, auth tokens ----
 
-/** One queued email. Unique per template + event + recipient, so replays of an event never send twice. */
+/**
+ * One queued email. Unique per template + event + recipient, so replays of an event never send twice.
+ */
 model EmailMessage {
   id                String    @id @default(cuid())
   template          String
-  category          String    // TRANSACTIONAL | NOTIFICATION (unsubscribable) | ADMIN
-  eventKey          String    // identifies the business event, e.g. an order id or refund id
-  toEmail           String    // normalised (trimmed, lower case)
-  payload           Json      // ids and values the template needs; rendered at send time from fresh data
+  category          String // TRANSACTIONAL | NOTIFICATION (unsubscribable) | ADMIN
+  eventKey          String // identifies the business event, e.g. an order id or refund id
+  toEmail           String // normalised (trimmed, lower case)
+  payload           Json // ids and values the template needs; rendered at send time from fresh data
   sensitive         Boolean   @default(false) // body carries a secret link; scrubbed after send
   forceDevOutbox    Boolean   @default(false) // test sends: never leave the dev outbox, whatever the provider setting
   subject           String?
   html              String?
   text              String?
   status            String    @default("PENDING") // PENDING | SENDING | SENT | SUPPRESSED | DEAD
-  provider          String?   // provider that handled it: dev-outbox | resend | postmark
+  provider          String? // provider that handled it: dev-outbox | resend | postmark
   providerMessageId String?
   attempts          Int       @default(0)
   nextAttemptAt     DateTime  @default(now())
@@ -1068,16 +1093,20 @@ model EmailMessage {
   @@index([createdAt])
 }
 
-/** Addresses we must not send to. UNSUBSCRIBE blocks non-transactional mail only; every other reason blocks all mail. */
+/**
+ * Addresses we must not send to. UNSUBSCRIBE blocks non-transactional mail only; every other reason blocks all mail.
+ */
 model EmailSuppression {
   id        String   @id @default(cuid())
   email     String   @unique
-  reason    String   // HARD_BOUNCE | COMPLAINT | UNSUBSCRIBE | MANUAL
+  reason    String // HARD_BOUNCE | COMPLAINT | UNSUBSCRIBE | MANUAL
   detail    String?
   createdAt DateTime @default(now())
 }
 
-/** Singleton. The provider API key lives in encryptedCredentials (AES-256-GCM, same envelope as supplier credentials). */
+/**
+ * Singleton. The provider API key lives in encryptedCredentials (AES-256-GCM, same envelope as supplier credentials).
+ */
 model EmailSettings {
   id                   String   @id @default("singleton")
   provider             String   @default("dev-outbox") // dev-outbox | resend | postmark
@@ -1090,10 +1119,12 @@ model EmailSettings {
   updatedAt            DateTime @updatedAt
 }
 
-/** Single-use, expiring token for password reset or email verification. Only the SHA-256 of the token is stored. */
+/**
+ * Single-use, expiring token for password reset or email verification. Only the SHA-256 of the token is stored.
+ */
 model AuthToken {
   id         String    @id @default(cuid())
-  purpose    String    // PASSWORD_RESET | EMAIL_VERIFY
+  purpose    String // PASSWORD_RESET | EMAIL_VERIFY
   tokenHash  String    @unique
   customerId String
   customer   Customer  @relation(fields: [customerId], references: [id], onDelete: Cascade)
@@ -1115,7 +1146,7 @@ model IntegrationConfig {
   code                 String    @id // "stripe" | "email"
   encryptedCredentials String?
   status               String    @default("NOT_CONFIGURED") // NOT_CONFIGURED | SAVED_UNTESTED | VERIFIED | FAILED
-  mode                 String?   // stripe: "test" | "live"
+  mode                 String? // stripe: "test" | "live"
   liveConfirmedAt      DateTime? // set only when the owner pasted a live key and ticked the explicit confirmation
   lastTestAt           DateTime?
   lastTestMessage      String?
@@ -1131,12 +1162,12 @@ model SetupSetting {
 
 // The owner's recorded authorisation to launch. Never created by code paths other than the wizard action.
 model BusinessActivation {
-  id             String    @id @default(cuid())
-  authorisedAt   DateTime  @default(now())
-  mode           String    // "test" | "live"
-  liveRequested  Boolean   @default(false)
-  snapshot       Json      // checklist state at the moment of authorisation
-  revokedAt      DateTime?
+  id            String    @id @default(cuid())
+  authorisedAt  DateTime  @default(now())
+  mode          String // "test" | "live"
+  liveRequested Boolean   @default(false)
+  snapshot      Json // checklist state at the moment of authorisation
+  revokedAt     DateTime?
 
   @@index([authorisedAt])
 }
@@ -1145,7 +1176,7 @@ model BusinessActivation {
 model ErrorEvent {
   id          String    @id @default(cuid())
   fingerprint String    @unique
-  source      String    // "web" | "worker" | "cron" | ...
+  source      String // "web" | "worker" | "cron" | ...
   name        String
   message     String
   stack       String?
@@ -1170,7 +1201,7 @@ model OpsHeartbeat {
 // One row per backup or restore-test run, written by scripts/backup.sh and scripts/restore-test.sh.
 model BackupRun {
   id         String   @id @default(cuid())
-  kind       String   // "backup" | "restore-test"
+  kind       String // "backup" | "restore-test"
   ok         Boolean
   startedAt  DateTime
   finishedAt DateTime @default(now())

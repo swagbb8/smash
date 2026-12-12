@@ -1,0 +1,24 @@
+# One-tap connection check: Actions > Connection check > Run workflow.
+# Shows OK or PROBLEM for the database and CJ secrets in the run summary; never prints a value.
+name: Connection check
+on:
+  workflow_dispatch: {}
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: npx prisma generate
+      - env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          CJ_API_KEY: ${{ secrets.CJ_API_KEY }}
+          SECRETS_KEY: ${{ secrets.SECRETS_KEY }}
+        run: npx tsx scripts/diagnose.ts

@@ -292,7 +292,11 @@ export async function submitOrderToSuppliers(
       await db.$transaction(async (tx) => {
         await tx.supplierOrder.update({
           where: { id: so.id },
-          data: { status: res.status === "CONFIRMED" ? "CONFIRMED" : "SUBMITTED", externalOrderId: res.externalOrderId, costCents: res.costCents || g.cost, nextAttemptAt: null },
+          data: {
+            status: res.status === "CONFIRMED" ? "CONFIRMED" : "SUBMITTED", externalOrderId: res.externalOrderId, costCents: res.costCents || g.cost, nextAttemptAt: null,
+            // Created unpaid: the payment worker (supplier-payments.ts) pays it from the wallet, or the owner does.
+            ...(res.paymentRef && adapter.payOrder ? { paymentRef: res.paymentRef, paymentStatus: "UNPAID" as const } : {}),
+          },
         });
         const current = await tx.order.findUniqueOrThrow({ where: { id: orderId }, select: { status: true } });
         if (current.status === "SUBMITTED_TO_SUPPLIER" || canTransition(current.status, "SUBMITTED_TO_SUPPLIER")) {

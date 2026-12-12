@@ -31,6 +31,12 @@ jobs:
           cache: npm
       - run: npm ci --no-audit --no-fund
       - run: npx prisma generate
+      - name: Connection check (prints OK or PROBLEM only, never a secret)
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          CJ_API_KEY: ${{ secrets.CJ_API_KEY }}
+          SECRETS_KEY: ${{ secrets.SECRETS_KEY }}
+        run: npx tsx scripts/diagnose.ts
       - name: Import and refresh
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}

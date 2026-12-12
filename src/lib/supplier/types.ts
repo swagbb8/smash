@@ -77,6 +77,17 @@ export interface SupplierOrderResult {
   externalOrderId: string;
   costCents: number;
   status: "CONFIRMED" | "SUBMITTED";
+  /** Set when the order was created unpaid and is paid with a separate call (CJ shipmentOrderId). */
+  paymentRef?: string;
+}
+
+/** Supplier's own view of an order: whether it is paid, and tracking once shipped. */
+export interface SupplierOrderStatusView {
+  status: string;
+  paid: boolean;
+  trackingNumber?: string | null;
+  carrier?: string | null;
+  trackingUrl?: string | null;
 }
 
 export interface SupplierTracking {
@@ -118,6 +129,12 @@ export interface SupplierAdapter {
   listCatalogPage?(cursor: string | null, pageSize: number): Promise<CatalogPage>;
   /** Optional: one cheap authenticated read-only call that proves the credentials work. Must never create or charge anything. */
   probeConnection?(): Promise<ConnectionProbe>;
+  /** Optional: supplier wallet balance, for suppliers paid from a prepaid balance (CJ). */
+  getBalance?(): Promise<{ availableCents: number }>;
+  /** Optional: pay an order that was created unpaid, from the supplier wallet. */
+  payOrder?(paymentRef: string): Promise<void>;
+  /** Optional: the supplier's own status for an order (used to check a payment before any retry). */
+  getOrderStatus?(externalOrderId: string): Promise<SupplierOrderStatusView | null>;
   /** Optional: the catalogue size, only where the supplier API reports one (used for the import ETA). */
   reportedTotal?(): Promise<number | null>;
 }

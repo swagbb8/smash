@@ -1,0 +1,10 @@
+{
+  "name": "SMASH Command",
+  "short_name": "SMASH Admin",
+  "start_url": "/admin/command",
+  "scope": "/admin",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#15133d",
+  "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png" }, { "src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png" }]
+}

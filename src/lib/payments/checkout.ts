@@ -1,3 +1,4 @@
+import { fulfillmentFundsShort } from "../automation/supplier-payments";
 import type { PrismaClient } from "@prisma/client";
 import type Stripe from "stripe";
 import { brand } from "@/config/brand";
@@ -35,6 +36,8 @@ export interface PreparedCheckout {
 /** Prices come from the database only. The browser never supplies a price. */
 export async function prepareCheckout(db: PrismaClient, lines: CheckoutLine[], opts: { couponCode?: string; isFirstOrder?: boolean; isGuest?: boolean; state?: string | null; /** Cart preview: a missing state shows tax as not yet calculated instead of failing. */ estimate?: boolean } = {}): Promise<PreparedCheckout> {
   if (lines.length === 0) throw new CustomerFacingError("Your cart is empty");
+  // With automatic supplier payment on, take no new orders the supplier wallet cannot pay for.
+  if (!opts.estimate && (await fulfillmentFundsShort(db))) throw new CustomerFacingError("Checkout is paused for a few minutes. Please try again shortly.");
   const variants = await db.variant.findMany({
     where: { id: { in: lines.map((l) => l.variantId) }, ...sellableVariantWhere() },
     include: { product: true },

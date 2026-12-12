@@ -5,6 +5,7 @@ import { DISCOVERY_KEYWORDS } from "./discovery-keywords";
 import { syncSupplierInventory } from "./sync";
 import { repriceCatalog } from "./reprice";
 import { submitOrderToSuppliers, retryDueSupplierOrders, syncTracking } from "./fulfillment";
+import { payDueSupplierOrders, refreshSupplierWallets } from "./supplier-payments";
 import { retryStripeEvents } from "../payments/stripe-events";
 import { runRecallCheck } from "../compliance/recalls/job";
 import { rebuildKits } from "../kits/builder";
@@ -92,7 +93,9 @@ export async function runJob(job: JobName, opts: { discoverBudgetMs?: number; sy
     const out = [];
     for (const o of paid) out.push({ orderId: o.id, results: await isolate(o.id, submitOrderToSuppliers(db, o.id, adapters, controls)) });
     await scanOrderFailures(db).catch(() => {});
-    result = out;
+    const payments = await isolate("supplier-payments", payDueSupplierOrders(db, adapters));
+    const wallets = await isolate("wallets", refreshSupplierWallets(db, adapters));
+    result = { orders: out, payments, wallets };
   } else if (job === "retry") {
     // Failed Stripe webhooks and failed supplier submissions, each only once its backoff time has passed.
     const stripeDeps = { fulfil: (orderId: string) => submitOrderToSuppliers(db, orderId, adapters, controls) };
@@ -100,6 +103,7 @@ export async function runJob(job: JobName, opts: { discoverBudgetMs?: number; sy
       stripe: await isolate("stripe", retryStripeEvents(db, stripeDeps)),
       suppliers: await isolate("suppliers", retryDueSupplierOrders(db, adapters, controls)),
       returns: await isolate("returns", runReturnsSweep(db, adapters)),
+      payments: await isolate("supplier-payments", payDueSupplierOrders(db, adapters)),
     };
   } else {
     result = await isolate("tracking", syncTracking(db, adapters));
