@@ -1,0 +1,37 @@
+# Real Stripe TEST-mode check, run by hand from the Actions tab. Needs the repository secret STRIPE_TEST_SECRET_KEY
+# (a sk_test_ key; the script refuses anything else). Uses a throwaway database, never production, and prints no keys.
+name: Stripe test check
+on:
+  workflow_dispatch: {}
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: smash
+          POSTGRES_PASSWORD: smash_dev
+          POSTGRES_DB: smash_market
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U smash" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      DATABASE_URL: postgresql://smash:smash_dev@localhost:5432/smash_market?schema=public
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: npx prisma migrate deploy
+      - name: Run the Stripe test-mode check
+        env:
+          STRIPE_SECRET_KEY: ${{ secrets.STRIPE_TEST_SECRET_KEY }}
+        run: |
+          npx tsx scripts/stripe-test-verify.ts | tee report.json
+          { echo '## Stripe test-mode check'; echo '```json'; cat report.json; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
