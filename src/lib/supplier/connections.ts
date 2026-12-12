@@ -1,3 +1,4 @@
+import { ProdigiAdapter, type ProdigiTemplate } from "./prodigi/adapter";
 import { cjWarehouseCountry } from "./registry";
 import type { PrismaClient } from "@prisma/client";
 import { decryptJson, encryptJson, maskedPreview } from "../security/secrets";
@@ -31,6 +32,10 @@ export function honestStatus(connectionStatus: string, kind: string): HonestStat
 }
 
 const flag = (v: string | undefined) => v?.trim().toLowerCase() === "true";
+/** How each built supplier is paid, from its own documentation (see definitions.ts notes). */
+const DEFAULT_FUNDING: Record<string, "PREPAID_MANUAL_TOPUP" | "CARD_AUTO_BILLING" | "MANUAL_PAYMENT"> = {
+  cj: "PREPAID_MANUAL_TOPUP", printful: "CARD_AUTO_BILLING", printify: "CARD_AUTO_BILLING", prodigi: "CARD_AUTO_BILLING",
+};
 
 export const SYNC_INTERVALS = [0, 15, 60, 360, 1440] as const;
 
@@ -95,7 +100,7 @@ export async function saveCredentials(db: PrismaClient, code: string, input: Bun
   const supplier = await db.supplier.upsert({
     where: { code },
     update: { name: def.name, kind: def.kind, encryptedCredentials: encryptJson(next), connectionStatus: "CREDENTIALS_SAVED", lastTestAt: null, lastTestMessage: null, enabled: false },
-    create: { code, name: def.name, kind: def.kind, encryptedCredentials: encryptJson(next), connectionStatus: "CREDENTIALS_SAVED", enabled: false },
+    create: { code, name: def.name, kind: def.kind, encryptedCredentials: encryptJson(next), connectionStatus: "CREDENTIALS_SAVED", enabled: false, fundingType: DEFAULT_FUNDING[code] ?? "MANUAL_PAYMENT" },
   });
   await db.auditLog.create({ data: { actor: "owner", action: "supplier.credentials.saved", detail: { code, fields: Object.keys(next) } } });
   return supplier;
@@ -132,6 +137,12 @@ export async function buildAdapterFor(db: PrismaClient, code: string, fetchImpl?
   if (def.code === "supliful") {
     if (!bundle.apiKey) return null;
     return new SuplifulAdapter({ apiKey: bundle.apiKey, allowOrders: flag(bundle.allowOrders), testMode: flag(bundle.testMode), shippingEstimateUsd: bundle.shippingEstimateUsd ? Number(bundle.shippingEstimateUsd) : undefined, fetchImpl });
+  }
+  if (def.code === "prodigi") {
+    if (!bundle.apiKey) return null;
+    let templates: ProdigiTemplate[] = [];
+    try { templates = bundle.templates ? JSON.parse(bundle.templates) as ProdigiTemplate[] : []; } catch { throw new Error("Prodigi designs are not valid JSON"); }
+    return new ProdigiAdapter({ apiKey: bundle.apiKey, sandbox: bundle.sandbox === undefined || bundle.sandbox === "" ? true : flag(bundle.sandbox), allowOrders: flag(bundle.allowOrders), templates, fetchImpl });
   }
   if (def.adapter === "generic-feed") {
     if (!bundle.feedUrl || !bundle.feedMapping) return null;

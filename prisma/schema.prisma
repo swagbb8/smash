@@ -108,6 +108,7 @@ model Supplier {
   walletCents           Int? // last known supplier wallet balance (CJ getBalance)
   walletCheckedAt       DateTime?
   fundingType           SupplierFundingType     @default(MANUAL_PAYMENT) // how this supplier gets paid
+  productionApprovedAt  DateTime? // owner approved real orders after ordering and payment were verified
   assignments           FulfillmentAssignment[]
 }
 

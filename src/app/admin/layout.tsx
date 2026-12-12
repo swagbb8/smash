@@ -41,6 +41,7 @@ export default async function AdminLayout({ children }: { children: React.ReactN
       <header data-testid="admin-topbar" className="sticky top-0 z-40 flex flex-wrap items-center gap-2 border-b bg-white px-4 py-2 text-sm">
         <Link href="/admin" className="mr-2 font-extrabold" style={{ color: "var(--brand-primary)" }}>{brand.name} · Owner</Link>
         <Link href="/admin/command" className="rounded-full bg-neutral-900 px-3 py-1 text-xs font-extrabold text-white">Command</Link>
+        <Link href="/admin/network" className="rounded-full bg-neutral-100 px-3 py-1 text-xs font-extrabold">Supplier network</Link>
         <span data-testid="store-mode" className={`rounded px-2 py-0.5 text-xs font-bold ${modeClass}`}>{storeMode}</span>
         <Link href="/admin/automation" data-testid="kill-state" className={`rounded px-2 py-0.5 text-xs font-bold ${killed ? "bg-red-600 text-white" : "bg-green-100 text-green-900"}`}>
           {killed ? "STOPPED (kill switch on)" : "Automation on"}

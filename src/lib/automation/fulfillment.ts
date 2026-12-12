@@ -1,3 +1,4 @@
+import { PREPAID_FUNDING, effectiveDailyCap, lockSpend, supplierSpendToday } from "./spend-policy";
 import { Prisma, type OrderStatus, type PrismaClient } from "@prisma/client";
 import { queueDelivered, queueShipped } from "../email/events";
 import { raiseOwnerAlert } from "../email/owner-alerts";
@@ -75,20 +76,28 @@ type Line = { item: OrderLine; externalVariantId: string; quantity: number; unit
 type Group = { code: string; supplierId: string; lines: Line[]; cost: number; freight: number };
 type Tx = Parameters<Parameters<PrismaClient["$transaction"]>[0]>[0];
 
-/** Supplier-order states that count as committed spend for the daily limit (in-flight rows included). */
-const COMMITTED: ("PENDING" | "SUBMITTED" | "CONFIRMED" | "SHIPPED")[] = ["PENDING", "SUBMITTED", "CONFIRMED", "SHIPPED"];
-/** Postgres advisory lock key that serialises the daily supplier-order spend check across workers. */
-const SUBMIT_LOCK_KEY = 73_422_102;
-
 class SpendRaceLost extends Error {
   constructor(public readonly reason: string) { super(reason); }
 }
 
-/** Re-checks the daily spend limit under a lock, counting rows other workers are creating right now. */
-async function lockSpend(tx: Tx, controls: ControlState, costCents: number, startOfDay: Date, excludeId?: string) {
-  await tx.$executeRaw`SELECT pg_advisory_xact_lock(${SUBMIT_LOCK_KEY})`;
-  const spent = await tx.supplierOrder.aggregate({ _sum: { costCents: true }, where: { createdAt: { gte: startOfDay }, status: { in: COMMITTED }, ...(excludeId ? { id: { not: excludeId } } : {}) } });
-  const gate = canSubmitSupplierOrder(controls, { orderCostCents: costCents, spentTodayCents: spent._sum.costCents ?? 0, alreadySubmitted: false });
+/**
+ * The shared supplier spending policy (spend-policy.ts) for one supplier order: per-order cap always; the daily cap
+ * here only for suppliers that bill when the order is submitted. Prepaid-wallet orders spend nothing until they are
+ * paid, and the payment worker applies the same daily cap then.
+ */
+async function spendDecision(tx: Pick<PrismaClient, "supplier" | "supplierOrder" | "automationSettings" | "$executeRaw">, controls: ControlState, costCents: number, supplierId: string, now: Date, excludeId?: string) {
+  const sup = await tx.supplier.findUnique({ where: { id: supplierId }, select: { fundingType: true } });
+  const prepaid = !!sup && (PREPAID_FUNDING as readonly string[]).includes(sup.fundingType);
+  const auto = await tx.automationSettings.findUnique({ where: { id: "singleton" }, select: { maxSupplierSpendPerDayCents: true } });
+  const cap = effectiveDailyCap(controls.dailySupplierSpendCapCents, auto?.maxSupplierSpendPerDayCents);
+  const spent = prepaid ? 0 : await supplierSpendToday(tx, now, excludeId);
+  return canSubmitSupplierOrder({ ...controls, dailySupplierSpendCapCents: prepaid ? Number.MAX_SAFE_INTEGER : cap }, { orderCostCents: costCents, spentTodayCents: spent, alreadySubmitted: false });
+}
+
+/** Re-checks the spending policy under the shared lock, counting orders and payments other workers are making right now. */
+async function lockedSpendGate(tx: Tx, controls: ControlState, costCents: number, supplierId: string, now: Date, excludeId?: string) {
+  await lockSpend(tx);
+  const gate = await spendDecision(tx, controls, costCents, supplierId, now, excludeId);
   if (!gate.allowed) throw new SpendRaceLost(gate.reason);
 }
 
@@ -248,17 +257,8 @@ export async function submitOrderToSuppliers(
     }
     const adapter = adapters.get(g.code);
 
-    // Spend gate: today's already-committed supplier cost across all suppliers.
-    const startOfDay = new Date(now); startOfDay.setHours(0, 0, 0, 0);
-    const spent = await db.supplierOrder.aggregate({
-      _sum: { costCents: true },
-      where: { createdAt: { gte: startOfDay }, status: { in: COMMITTED } },
-    });
-    const gate = canSubmitSupplierOrder(controls, {
-      orderCostCents: g.cost,
-      spentTodayCents: spent._sum.costCents ?? 0,
-      alreadySubmitted: false,
-    });
+    // Spend gate (shared policy across every supplier and payment method); re-checked under the lock when claiming.
+    const gate = await spendDecision(db, controls, g.cost, g.supplierId, now, existing?.id);
     if (!gate.allowed) {
       results.push({ supplierCode: g.code, outcome: "SKIPPED", reason: gate.reason });
       await recordOnce(db, orderId, "SUPPLIER_HELD", `${g.code}: ${gate.reason}`);
@@ -289,7 +289,7 @@ export async function submitOrderToSuppliers(
     try {
       // The claim, the spend re-check, the stock reservation and the line assignments commit together.
       const claimed = await db.$transaction(async (tx) => {
-        await lockSpend(tx, controls, g.cost, startOfDay, existing?.id);
+        await lockedSpendGate(tx, controls, g.cost, g.supplierId, now, existing?.id);
         if (!existing) {
           const row = await tx.supplierOrder.create({
             data: { orderId, supplierId: g.supplierId, idempotencyKey, status: "PENDING", costCents: g.cost, shippingCents: g.freight },

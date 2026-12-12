@@ -4,6 +4,7 @@ import { getAutomationSettings } from "./limits";
 import { raiseAlert } from "./alerts";
 import { routeVariant } from "./fulfillment";
 import { postEntry, supplierPaymentEntry } from "../finance/ledger";
+import { effectiveDailyCap, lockSpend, supplierSpendToday } from "./spend-policy";
 
 /**
  * Pays supplier orders that were created unpaid (CJ payType=3) from the supplier's prepaid wallet.
@@ -24,8 +25,6 @@ import { postEntry, supplierPaymentEntry } from "../finance/ledger";
 export const MAX_PAYMENT_ATTEMPTS = 3;
 const STALE_PAYING_MS = 10 * 60_000;
 export const UNKNOWN_ESCALATE_MS = 60 * 60_000;
-/** Postgres advisory lock key that serialises supplier-spend reservations. */
-const SPEND_LOCK_KEY = 73_422_101;
 export const CJ_WALLET_URL = "https://www.cjdropshipping.com/my.html";
 
 /** Payment states that still owe the supplier money (reserved, due, or waiting for the owner to pay it). */
@@ -38,7 +37,6 @@ const PREPAID = ["PREPAID_MANUAL_TOPUP", "PREPAID_AUTOMATIC_TOPUP"] as const;
 
 export type PaymentOutcome = { supplierOrderId: string; outcome: "PAID" | "ALREADY_PAID" | "AWAITING_FUNDS" | "MANUAL" | "SKIPPED" | "RETRY" | "UNKNOWN"; note?: string };
 
-function startOfDay(now: Date) { const d = new Date(now); d.setUTCHours(0, 0, 0, 0); return d; }
 const usd = (c: number) => `$${(c / 100).toFixed(2)}`;
 
 async function sumCost(db: Pick<PrismaClient, "supplierOrder">, where: Parameters<PrismaClient["supplierOrder"]["aggregate"]>[0]["where"]) {
@@ -289,13 +287,14 @@ async function reconcile(db: PrismaClient, a: SupplierAdapter, so: Row, now: Dat
   return { supplierOrderId: so.id, outcome: "UNKNOWN", note: st ? "supplier still shows unpaid" : "could not read the supplier's order status" };
 }
 
-/** Locked check of the daily cap and the wallet, then the claim. No network calls inside. */
+/** Locked check of the shared daily cap and the wallet, then the claim. No network calls inside. */
 async function reserve(db: PrismaClient, so: Row, wallet: number, walletReadAt: Date, settings: { maxSupplierSpendPerDayCents: number; supplierReserveCents: number }, now: Date) {
   return db.$transaction(async (tx) => {
-    await tx.$executeRaw`SELECT pg_advisory_xact_lock(${SPEND_LOCK_KEY})`;
-    const paidToday = await sumCost(tx, { paymentStatus: "PAID", paidAt: { gte: startOfDay(now) } });
-    const reservedAll = await sumCost(tx, { paymentStatus: { in: RESERVED_STATUSES } });
-    if (paidToday + reservedAll + so.costCents > settings.maxSupplierSpendPerDayCents) return "OVER_DAILY" as const;
+    await lockSpend(tx);
+    const controls = await tx.controlSettings.findUnique({ where: { id: "singleton" }, select: { dailySupplierSpendCapCents: true } });
+    const cap = effectiveDailyCap(controls?.dailySupplierSpendCapCents, settings.maxSupplierSpendPerDayCents);
+    // Every supplier's committed spend today, including card-billed orders and in-flight wallet payments.
+    if ((await supplierSpendToday(tx, now)) + so.costCents > cap) return "OVER_DAILY" as const;
     // The balance may not yet show in-flight payments or ones made since it was read.
     const pendingHere = await sumCost(tx, { supplierId: so.supplierId, OR: [{ paymentStatus: { in: RESERVED_STATUSES } }, { paymentStatus: "PAID", paidAt: { gte: walletReadAt } }] });
     if (wallet - pendingHere - so.costCents < settings.supplierReserveCents) return "FUNDS" as const;
