@@ -7,6 +7,9 @@ Ground rules for every run: preview only (never remove the password or go public
 new paid services, SMASH Drink Lab stays deferred, foods/drinks/supplements stay held until labels are reviewed.
 
 ## LAUNCH MODE (Ash, Dec 12 9pm): no new features until SMASH is public and taking orders
+Daily runs: work on the `launch-hardening` branch (draft PR #1), not main; no new features. Each run: stock/price sync
+(the catalogue loses about half of what it checks to CJ removals), then the next launch item: per-supplier terms, returns
+and fees table (P2), reliability and mobile fixes (P4). Stripe is NOT activated yet (details_submitted false, Dec 12).
 Verified Dec 12 (local copy of the store, Stripe TEST mode): cart > Stripe Checkout (test card) > signed payment event >
 order PAID > real CJ order created unpaid (SD2612130455480659200, $5.60) > deleted at CJ; stripe-test-verify passed (payment,
 refund, session expiry, ledger matches Stripe). Saved on Neon: identity (support Ashtonauto07@gmail.com, no address shown),

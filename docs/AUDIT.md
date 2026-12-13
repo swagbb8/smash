@@ -76,7 +76,8 @@ Evidence-based snapshot taken before further work. Nothing was deleted or rebuil
 1. This audit.
 2. Long jobs moved off the short serverless cron: `/api/cron` now skips discover, sync and recalls on Netlify/Lambda (`CRON_LONG_JOBS=on` overrides). The nightly GitHub job runs sync and recalls as managed jobs (same leases, retries and alerts), keeping the last quarter of its time for them. The dead letters were cleared. `scripts/lib/neon-ws-preload.cjs` lets the same job run from this workspace.
    **Result (13 Dec, managed sync run against the live database):** sync SUCCEEDED. It checked 200 CJ products: 113 had been removed or sold out at CJ and were unpublished, and 58 were repriced. Live products went from 5,256 to 5,149. So the stale-stock risk was real, and is now handled whenever sync runs.
-   **Still open:** the recall job has never completed (`lastSuccessAt` empty). Both recall feeds respond from here (openFDA 200, CPSC 200), but it could not be re-run in this session because a lease from an interrupted run was still held. It runs nightly in GitHub Actions once the 2 secrets exist; check it in `/admin/alerts` or JobState.
+   **Update 13 Dec (daily run):** the recall job completed for the first time (521 seconds, far too long for a serverless request): 1,211 notices fetched from openFDA and CPSC, 655 new, 0 products matched or quarantined. A second sync pass took the live catalogue from 5,149 to 5,038 (more CJ products gone or sold out).
+   **Was open:** the recall job had never completed (`lastSuccessAt` empty). Both recall feeds respond from here (openFDA 200, CPSC 200), but it could not be re-run in this session because a lease from an interrupted run was still held. It runs nightly in GitHub Actions once the 2 secrets exist; check it in `/admin/alerts` or JobState.
 3. Chargebacks: `charge.dispute.created` and `charge.dispute.closed` are now handled (owner alert, order note, unsent supplier orders held).
 
 ## 8. Built vs planned
