@@ -39,6 +39,25 @@ export class CJAdapter implements SupplierAdapter {
   /** countryCode limits search to one warehouse country (e.g. "US"); null searches every CJ warehouse. Orders ship from CN either way. */
   constructor(private readonly client: CJClient, private readonly countryCode: string | null = null) {}
 
+  /**
+   * Every third-level CJ category as an import keyword ("category:<id>"), from GET /product/getCategory (one request).
+   * Walking categories covers the whole catalogue far better than text searches (a "fishing rod" search returns holders and
+   * chairs; the Fishing Rods category returns rods). Categories that are never sold here are left out to save API budget.
+   */
+  async categoryKeywords(): Promise<string[]> {
+    type Third = { categoryId: string; categoryName: string };
+    type Second = { categorySecondName: string; categorySecondList?: Third[] };
+    type First = { categoryFirstName: string; categoryFirstList?: Second[] };
+    const res = await this.client.get<First[]>("/product/getCategory");
+    const skip = /sex|adult|erotic|food|snack|beverage|drink|coffee|tea\b|supplement|vitamin|medic|pharm|tobacco|vape|cigar|e-cig|weapon|gun|ammo|knife|knives/i;
+    const out: string[] = [];
+    for (const f of res.data ?? []) for (const s of f.categoryFirstList ?? []) for (const t of s.categorySecondList ?? []) {
+      if (!t.categoryId || skip.test(`${f.categoryFirstName} ${s.categorySecondName} ${t.categoryName}`)) continue;
+      out.push(`category:${t.categoryId}`);
+    }
+    return out;
+  }
+
   async searchProducts(q: { keyword?: string; categoryId?: string; page: number; pageSize: number }): Promise<SupplierProductSummary[]> {
     type Item = { id: string; nameEn: string; bigImage?: string; sellPrice?: string | number; categoryName?: string; threeCategoryName?: string | null };
     // The live listV2 response nests the items: data.content[].productList (seen 2026-12-07 with a real key).

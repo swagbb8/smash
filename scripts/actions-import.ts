@@ -30,8 +30,18 @@ async function adapterFor(db: PrismaClient, code: string): Promise<SupplierAdapt
   return buildSupplier(code);
 }
 
+// NEON_WS=1 connects over Neon's websocket instead of TCP (for networks where port 5432 is closed, such as the
+// workspace that runs this as a fallback when the GitHub run cannot); everything else is identical.
+async function client(): Promise<PrismaClient> {
+  if (process.env.NEON_WS !== "1") return new PrismaClient();
+  const { PrismaNeon } = await import("@prisma/adapter-neon");
+  const { neonConfig } = await import("@neondatabase/serverless");
+  neonConfig.webSocketConstructor = (await import("ws")).default;
+  return new PrismaClient({ adapter: new PrismaNeon({ connectionString: process.env.DATABASE_URL! }) });
+}
+
 async function main() {
-  const db = new PrismaClient();
+  const db = await client();
   const budgetMs = Number(process.env.IMPORT_BUDGET_MIN ?? 150) * 60_000;
   const deadline = Date.now() + budgetMs;
   if (process.env.SECRETS_KEY) {
@@ -53,8 +63,11 @@ async function main() {
     const share = Math.max(0, deadline - Date.now()) / (rows.length - i);
     const supplierEnd = Date.now() + share;
     // CJ: every category, one more page each night, least recently visited first, so the whole catalogue gets covered.
+    // CJ: walk its real category tree (one request for the tree); text keywords only fill in if the tree is unavailable.
+    const tree = code === "cj" && adapter.categoryKeywords ? await adapter.categoryKeywords().catch(() => [] as string[]) : [];
+    if (code === "cj") console.log(`cj: ${tree.length} categories to walk`);
     const keywords = adapter.listCatalogPage ? undefined
-      : code === "cj" ? await oldestFirst(db, code, [...CJ_CATEGORY_KEYWORDS, ...DISCOVERY_KEYWORDS])
+      : code === "cj" ? await oldestFirst(db, code, [...tree, ...CJ_CATEGORY_KEYWORDS, ...DISCOVERY_KEYWORDS])
       : DISCOVERY_KEYWORDS;
     const r = await importFromSupplier(db, adapter, {
       keywords,

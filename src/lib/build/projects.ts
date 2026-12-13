@@ -27,7 +27,7 @@ export const PROJECTS: ProjectTemplate[] = [
     { role: "Cooling", phrases: ["cooling pad", "laptop cooler", "phone cooler"], weight: 6, required: false },
   ] },
   { key: "fishing-kit", title: "Fishing kit", pitch: "Rod to tackle box, ready for the water.", departments: ["outdoors", "tools", "home", "fitness-equipment"], defaultBudgetCents: 15_000, minBudgetCents: 4_000, slots: [
-    { role: "Rod", phrases: ["fishing rod", "spinning rod", "telescopic rod"], exclude: ["holder", "rack", "bag"], weight: 30, required: true },
+    { role: "Rod", phrases: ["fishing rod", "spinning rod", "telescopic rod"], exclude: ["holder", "rack", "bag", "bracket", "stand", "clip", "tip", "guide"], weight: 30, required: true },
     { role: "Reel", phrases: ["fishing reel", "spinning reel", "baitcasting reel"], weight: 25, required: true },
     { role: "Lures", phrases: ["fishing lure", "lures", "bait"], exclude: ["box"], weight: 12, required: true },
     { role: "Tackle box", phrases: ["tackle box", "fishing box", "tackle bag"], weight: 12, required: true },
@@ -47,7 +47,7 @@ export const PROJECTS: ProjectTemplate[] = [
   ] },
   { key: "car-detailing", title: "Car detailing kit", pitch: "Inside and out, without a trip to the car wash.", departments: ["automotive", "tools", "home"], defaultBudgetCents: 10_000, minBudgetCents: 3_000, slots: [
     { role: "Car vacuum", phrases: ["car vacuum", "handheld vacuum", "portable vacuum"], weight: 32, required: true },
-    { role: "Microfiber towels", phrases: ["microfiber towel", "microfiber cloth", "drying towel"], weight: 12, required: true },
+    { role: "Microfiber towels", phrases: ["microfiber towel", "microfiber towels", "microfiber cloth", "drying towel", "car towel", "car towels", "car wash towel", "cleaning towel"], exclude: ["dog", "pet", "sheet", "bathrobe", "hair"], weight: 12, required: true },
     { role: "Wash mitt", phrases: ["wash mitt", "car wash glove", "wash sponge"], weight: 8, required: true },
     { role: "Detail brushes", phrases: ["detailing brush", "detail brush", "cleaning brush"], weight: 9, required: true },
     { role: "Interior organizer", phrases: ["seat organizer", "trunk organizer", "car organizer"], weight: 12, required: false },
@@ -83,9 +83,9 @@ export const PROJECTS: ProjectTemplate[] = [
     { role: "Webcam", phrases: ["webcam", "web camera"], weight: 16, required: false },
     { role: "Charging", phrases: ["charging station", "wireless charger", "usb hub"], weight: 10, required: false },
   ] },
-  { key: "camping-for-two", title: "Camping for two", pitch: "A night outside for two people.", departments: ["outdoors", "home", "tools"], defaultBudgetCents: 35_000, minBudgetCents: 8_000, slots: [
+  { key: "camping-for-two", title: "Camping for two", pitch: "A night outside for two people.", departments: ["outdoors", "fitness-equipment", "home", "tools"], defaultBudgetCents: 35_000, minBudgetCents: 8_000, slots: [
     { role: "Tent", phrases: ["camping tent", "tent"], exclude: ["stake", "peg", "light", "lamp", "pole"], weight: 34, required: true },
-    { role: "Sleeping bag", phrases: ["sleeping bag"], weight: 18, required: true },
+    { role: "Sleeping bag", phrases: ["sleeping bag", "sleeping bags"], exclude: ["socks", "boots", "liner"], weight: 18, required: true },
     { role: "Lantern", phrases: ["camping lantern", "lantern", "camping light"], weight: 8, required: true },
     { role: "Chairs", phrases: ["camping chair", "folding chair"], weight: 12, required: false },
     { role: "Sleeping pad", phrases: ["sleeping pad", "camping mat", "air mattress"], weight: 12, required: false },
@@ -105,7 +105,7 @@ const escapeRegex = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const phrasePattern = (phrases: string[]) => `\\m(${phrases.map((p) => escapeRegex(p.trim())).join("|")})\\M`;
 
 /** Matching, sellable, in-stock products with a photo, best ranked first (real supplier, then popularity). */
-async function candidates(db: PrismaClient, slot: ProjectSlot, departments: string[], limit = 12): Promise<Candidate[]> {
+export async function candidates(db: PrismaClient, slot: ProjectSlot, departments: string[], limit = 12): Promise<Candidate[]> {
   const exclude = slot.exclude?.length ? Prisma.sql`AND NOT (p."title" ~* ${phrasePattern(slot.exclude)})` : Prisma.empty;
   return db.$queryRaw<Candidate[]>(Prisma.sql`
     SELECT p."id" AS "productId", p."slug", p."title", p."imageUrls"[1] AS "image", v."id" AS "variantId", v."priceCents"

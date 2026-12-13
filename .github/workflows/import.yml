@@ -23,21 +23,33 @@ jobs:
   import:
     runs-on: ubuntu-latest
     timeout-minutes: 180
+    env:
+      # Until the owner adds the secrets, the run ends quietly with a note instead of failing (and emailing) every night.
+      READY: ${{ secrets.DATABASE_URL != '' && (secrets.CJ_API_KEY != '' || secrets.SECRETS_KEY != '') }}
     steps:
+      - name: Waiting for secrets
+        if: env.READY != 'true'
+        run: echo "::notice::Add the DATABASE_URL and CJ_API_KEY secrets (Settings > Secrets and variables > Actions) to turn on the nightly import."
       - uses: actions/checkout@v4
+        if: env.READY == 'true'
       - uses: actions/setup-node@v4
+        if: env.READY == 'true'
         with:
           node-version: 22
           cache: npm
       - run: npm ci --no-audit --no-fund
+        if: env.READY == 'true'
       - run: npx prisma generate
+        if: env.READY == 'true'
       - name: Connection check (prints OK or PROBLEM only, never a secret)
+        if: env.READY == 'true'
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           CJ_API_KEY: ${{ secrets.CJ_API_KEY }}
           SECRETS_KEY: ${{ secrets.SECRETS_KEY }}
         run: npx tsx scripts/diagnose.ts
       - name: Import and refresh
+        if: env.READY == 'true'
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           CJ_API_KEY: ${{ secrets.CJ_API_KEY }}

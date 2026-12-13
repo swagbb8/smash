@@ -17,9 +17,17 @@ not plans. Safety rules below still apply (no live payments, spending or publish
 Each run, in this order: (1) grow the catalogue (CJ allowance resets 6pm Chicago; target thin Build Mode slots and
 departments: see "Build Mode gaps" below), (2) take the top Next item and ship it with tests, (3) verify on the preview.
 
-### Build Mode gaps (from the live catalogue, Dec 12)
-fishing-kit 1/7 (needs rod, reel, tackle box), camping-for-two 2/7 (tent, sleeping bag), car-detailing (microfiber towels,
-wash mitt), home-gym (yoga mat). Import these first.
+### Nightly import (Dec 12)
+GitHub's "Catalogue import" (import.yml) needs the repo secrets DATABASE_URL + CJ_API_KEY. This workspace's proxy blocks the
+GitHub secrets API (403, policy: do not retry), and typing keys into web forms is not allowed, so Ash adds them himself
+(asked Dec 12). Until a run shows success (`gh run list -R swagbb8/smash --workflow import.yml -L 1`), each daily run does
+the import here with the same script, which walks CJ's real category tree (569 categories, least recently visited first):
+`set -a; . ./.env.neon; . ./.env.preview-secrets; set +a; DATABASE_URL="$DATABASE_URL_UNPOOLED" NEON_WS=1 IMPORT_BUDGET_MIN=9 STORE_MODE=production timeout 590 npx tsx scripts/actions-import.ts`
+(about 160 new products per 8 minutes; run it 2 or 3 times per day while points last). Note: import-supplier-ws.ts KEYWORDS
+are split by "|", not commas. For a specific gap use "category:<CJ id>" keywords (ids from GET /product/getCategory).
+
+### Build Mode gaps
+All 8 projects fill every required slot at their default budget (checked Dec 12 on live data). Recheck after big imports.
 
 ## CJ API points (read before importing)
 - Every CJ account gets 50,000 points a day (reset 00:00 UTC = 6 pm Chicago), refilled at about 35 a minute. listV2 costs 50 a page; product, stock and freight lookups cost 10 each. So about 1,500 to 2,500 new products a day on the free account. Orders add points ($1 = 100 points).
@@ -34,6 +42,8 @@ wash mitt), home-gym (yoga mat). Import these first.
 - On the Free plan Netlify pauses every site on the team once credits run out, so keep preview traffic light.
 
 ## Done
+- 2026-12-12 Smart Cart on the cart page: cheaper look-alikes and cheaper items of the same type (Build Mode type names), faster look-alikes (3+ days sooner, at most 10% more), duplicates, and the missing pieces of a project the cart is building; one-tap swap when neither item has options, "swap all" only for near-identical items, re-checked on the server; ships-from-N-suppliers note; 8 tests (pure rules plus a real cart in the test database); live check on a temporary cart found a yoga mat $130 cheaper and a missing band for a home gym
+- 2026-12-12 Nightly import walks CJ's category tree (one getCategory request) instead of text searches; never-sold categories (adult, food, supplements, weapons) skipped; NEON_WS=1 lets the same script run from the workspace; import.yml ends quietly with a note until the secrets exist (it had failed and emailed every night); verified live: 161 new products in 8 minutes; plus targeted category imports for fishing, camping, car care, yoga (about 250 more), and every Build Mode project now fills completely
 - 2026-12-12 Build Mode (/build): 8 projects (gaming setup, fishing kit, puppy starter, car detailing, home gym, bedroom makeover, home office, camping for two) filled from the live catalogue by fixed rules (budget shares by weight, required first, optional while money remains, upgrades with leftovers, swaps kept, no product used twice, missing items reported, never invented); shipping from the checkout calculation; add all or one at a time; budget and swaps live in the link, so projects save and share by URL; "Build" chip in the header. Live fill on Neon: home office 8/8, gaming 6/8, puppy 7/8, bedroom 6/7, home gym 5/8, detailing 5/7, camping 2/7, fishing 1/7
 - 2026-12-12 Catalogue: +201 CJ products from a manual sweep (6pm allowance reset)
 - 2026-12-12 Autonomous funding: CJ Auto Payment path (CJ docs: Auto Payment pays cart orders daily at a scheduled time from the wallet or a bound Stripe card; createOrderV2 payType 3 skips the cart, so SMASH adds each funded order with POST /shopping/order/addCart and never pays it itself; SUPPLIER_AUTOPAY status counts against the shared daily limit; paid status read from CJ and booked; intercepted and late payments alerted; switching paths never pays twice); funding priority (Stripe card balance, verified business bank, approved float as a rolling 7-day allowance, then wait, then owner after N days; only balances read in the last 30 minutes count, charges since the read subtracted; books alone never approve spending); read-only Mercury bank balance (token encrypted, no account numbers kept); Stripe Issuing module (verified card balance, supplier cards with per-charge and daily limits and last-4 only, real-time authorization approve/decline that must match an order SMASH sent that supplier, emergency pause declines); customers see Stripe's real availability date instead of a fixed number of days

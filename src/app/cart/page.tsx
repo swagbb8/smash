@@ -10,14 +10,17 @@ import { SHIPPING_SOURCE_TEXT } from "@/lib/checkout/shipping";
 import { US_STATES, isUsState } from "@/lib/checkout/states";
 import { updateCartAction } from "../actions";
 import { ProductImage } from "@/components/ProductImage";
+import { SmartCart } from "@/components/SmartCart";
+import { analyzeCart, type SmartCartReport } from "@/lib/storefront/smart-cart";
 
 // Standard shipping used only if the quote itself cannot be built (for example an item just went out of stock).
 const STANDARD_SHIPPING_CENTS = 599;
 
-export default async function CartPage({ searchParams }: { searchParams: Promise<{ state?: string; kit?: string; added?: string; coupon?: string }> }) {
+export default async function CartPage({ searchParams }: { searchParams: Promise<{ state?: string; kit?: string; added?: string; coupon?: string; smart?: string; n?: string }> }) {
   const sp = await searchParams;
   const state = sp.state && isUsState(sp.state) ? sp.state.toUpperCase() : "";
-  const lines = await getCartLines(await visitorId());
+  const cartId = await visitorId();
+  const lines = await getCartLines(cartId);
   if (lines.length === 0) {
     return (
       <section className="mx-auto max-w-md space-y-4 py-16 text-center">
@@ -43,6 +46,12 @@ export default async function CartPage({ searchParams }: { searchParams: Promise
   const shipping = quote ? quote.shippingCents : subtotal === 0 || subtotal >= freeShippingThresholdCents ? 0 : STANDARD_SHIPPING_CENTS;
   const taxCents = quote?.taxCents ?? 0;
   const taxMode = quote?.taxMode ?? "OFF";
+
+  // Smart Cart never blocks the cart: if the check fails, the cart shows without it.
+  const smart: SmartCartReport | null = await analyzeCart(db, cartId).catch(() => null);
+  const smartStatus = sp.smart === "swapped" ? "Swapped. Your cart is updated."
+    : sp.smart === "unavailable" ? "That item just became unavailable, so nothing changed."
+    : sp.smart === "applied" ? `Done: ${Math.max(0, Number(sp.n) || 0)} items swapped.` : null;
 
   const kitAdded = typeof sp.kit === "string" && /^[a-z0-9-]{1,80}$/.test(sp.kit) ? Math.max(0, Number(sp.added) || 0) : null;
 
@@ -70,6 +79,7 @@ export default async function CartPage({ searchParams }: { searchParams: Promise
 
       <div className="grid gap-8 lg:grid-cols-[minmax(0,1fr)_360px]">
         <section aria-labelledby="cart-items-heading" className="min-w-0">
+          {smart ? <div className="mb-5"><SmartCart report={smart} status={smartStatus} /></div> : null}
           <h2 id="cart-items-heading" className="sr-only">Items in your cart</h2>
           <ul className="divide-y divide-neutral-200 border-y border-neutral-200">
             {lines.map((l) => (

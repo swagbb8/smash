@@ -110,3 +110,34 @@ export async function addBuildToCartAction(formData: FormData) {
   revalidatePath("/", "layout");
   redirect(`/cart?added=${added}&from=${encodeURIComponent(back.startsWith("/build/") ? back : "/build")}`);
 }
+
+/** Smart Cart: replace one cart item with a suggested look-alike, keeping the quantity. */
+export async function smartCartSwapAction(formData: FormData) {
+  const from = String(formData.get("from") ?? "");
+  const to = String(formData.get("to") ?? "");
+  const id = await visitorId();
+  let ok = false;
+  const line = await db.cartItem.findFirst({ where: { cartId: id, variantId: from } });
+  if (line && from !== to) {
+    try { await addToCart(id, to, line.quantity); await setCartQuantity(id, from, 0); ok = true; } catch { ok = false; }
+  }
+  revalidatePath("/cart");
+  revalidatePath("/", "layout");
+  redirect(`/cart?smart=${ok ? "swapped" : "unavailable"}`);
+}
+
+/** Smart Cart one-tap optimisation: re-checks the cart on the server and applies every swap of one kind. */
+export async function smartCartApplyAction(formData: FormData) {
+  const mode = String(formData.get("mode") ?? "") === "faster" ? "faster" : "cheaper";
+  const id = await visitorId();
+  const { analyzeCart, inBulk } = await import("@/lib/storefront/smart-cart");
+  const report = await analyzeCart(db, id);
+  let n = 0;
+  for (const s of report.suggestions) {
+    if (!inBulk(s) || s.kind !== mode) continue;
+    try { await addToCart(id, s.alt.variantId, s.line.quantity); await setCartQuantity(id, s.line.variantId, 0); n++; } catch { /* sold out meanwhile: keep the original */ }
+  }
+  revalidatePath("/cart");
+  revalidatePath("/", "layout");
+  redirect(`/cart?smart=applied&n=${n}`);
+}
