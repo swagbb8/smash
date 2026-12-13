@@ -135,6 +135,14 @@ async function apply(db: PrismaClient, event: Stripe.Event, deps: StripeEventDep
     if (!res.found) return { status: "IGNORED", detail: "no order for this checkout session" };
     return res.changed ? { status: "PROCESSED" } : { status: "IGNORED", detail: `order already ${res.status}` };
   }
+  if (event.type === "issuing_authorization.request") {
+    // Real-time approval for a Stripe card charge: approved only when it matches an order SMASH sent that supplier.
+    const { handleIssuingAuthorizationRequest } = await import("../finance/issuing");
+    const { getStripe } = await import("./stripe");
+    const controls = await db.controlSettings.findUnique({ where: { id: "singleton" }, select: { liveCheckoutEnabled: true } });
+    const d = await handleIssuingAuthorizationRequest(db, getStripe({ allowLive: !!controls?.liveCheckoutEnabled }) as never, event.data.object as never);
+    return { status: "PROCESSED", detail: `${d.approve ? "approved" : "declined"}: ${d.reason}` };
+  }
   if (event.type === "charge.succeeded") {
     // Replaces the estimated card fee with Stripe's actual fee, only when the event carries it.
     const charge = event.data.object as Stripe.Charge;

@@ -172,6 +172,17 @@ export class CJAdapter implements SupplierAdapter {
   }
 
   /** POST /shopping/pay/payBalanceV2 { shipmentOrderId }: pays an order created with payType=3 from the CJ wallet. */
+  /**
+   * POST /shopping/order/addCart {cjOrderIdList}: puts orders created with payType 3 into the CJ cart (Orders Picking).
+   * With Auto Payment switched on in My CJ, CJ submits and pays cart orders daily at the owner's chosen time, from the
+   * wallet or the bound card. Returns which orders CJ accepted and which it intercepted.
+   */
+  async addToCart(externalOrderIds: string[]): Promise<{ added: string[]; intercepted: string[] }> {
+    const res = await this.client.post<{ addSuccessOrders?: (string | { orderId?: string; cjOrderId?: string })[]; interceptOrders?: (string | { orderId?: string; cjOrderId?: string })[] } | null>("/shopping/order/addCart", { cjOrderIdList: externalOrderIds });
+    const ids = (xs?: (string | { orderId?: string; cjOrderId?: string })[]) => (xs ?? []).map((x) => (typeof x === "string" ? x : x.cjOrderId ?? x.orderId ?? "")).filter(Boolean);
+    return { added: ids(res.data?.addSuccessOrders), intercepted: ids(res.data?.interceptOrders) };
+  }
+
   async payOrder(paymentRef: string): Promise<void> {
     await this.client.post<null>("/shopping/pay/payBalanceV2", { shipmentOrderId: paymentRef });
   }

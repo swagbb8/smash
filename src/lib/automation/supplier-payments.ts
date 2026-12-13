@@ -3,7 +3,8 @@ import { SupplierError, type SupplierAdapter } from "../supplier/types";
 import { getAutomationSettings } from "./limits";
 import { raiseAlert } from "./alerts";
 import { routeVariant } from "./fulfillment";
-import { postEntry, supplierPaymentEntry } from "../finance/ledger";
+import { cardSourceAccount, postEntry, supplierPaymentEntry, type Account } from "../finance/ledger";
+import { businessFunds } from "../finance/business-funds";
 import { effectiveDailyCap, lockSpend, supplierSpendToday } from "./spend-policy";
 
 /**
@@ -28,11 +29,12 @@ export const UNKNOWN_ESCALATE_MS = 60 * 60_000;
 export const CJ_WALLET_URL = "https://www.cjdropshipping.com/my.html";
 
 /** Payment states that still owe the supplier money (reserved, due, or waiting for the owner to pay it). */
-export const OWED_STATUSES: SupplierPaymentStatus[] = ["UNPAID", "AWAITING_FUNDS", "PAYING", "PAYMENT_UNKNOWN", "MANUAL"];
+export const OWED_STATUSES: SupplierPaymentStatus[] = ["UNPAID", "AWAITING_FUNDS", "PAYING", "PAYMENT_UNKNOWN", "MANUAL", "SUPPLIER_AUTOPAY"];
 /** Postgres advisory lock key that serialises checkout funding reservations. */
 const FUNDING_LOCK_KEY = 73_422_103;
 /** Payment states that hold a reservation against the daily budget. */
-const RESERVED_STATUSES: SupplierPaymentStatus[] = ["PAYING", "PAYMENT_UNKNOWN"];
+const RESERVED_STATUSES: SupplierPaymentStatus[] = ["PAYING", "PAYMENT_UNKNOWN", "SUPPLIER_AUTOPAY"];
+export const AUTOPAY_OVERDUE_MS = 36 * 3600_000; // CJ Auto Payment runs daily at the owner's time
 const PREPAID = ["PREPAID_MANUAL_TOPUP", "PREPAID_AUTOMATIC_TOPUP"] as const;
 
 export type PaymentOutcome = { supplierOrderId: string; outcome: "PAID" | "ALREADY_PAID" | "AWAITING_FUNDS" | "MANUAL" | "SKIPPED" | "RETRY" | "UNKNOWN"; note?: string };
@@ -242,7 +244,7 @@ function dueRows(db: PrismaClient, now: Date) {
     where: {
       paymentRef: { not: null }, externalOrderId: { not: null },
       OR: [
-        { paymentStatus: { in: ["UNPAID", "AWAITING_FUNDS", "PAYMENT_UNKNOWN"] } },
+        { paymentStatus: { in: ["UNPAID", "AWAITING_FUNDS", "PAYMENT_UNKNOWN", "SUPPLIER_AUTOPAY"] } },
         { paymentStatus: "PAYING", updatedAt: { lt: new Date(now.getTime() - STALE_PAYING_MS) } },
         // The owner may pay a MANUAL row in the supplier's site; notice it.
         { paymentStatus: "MANUAL", updatedAt: { gt: new Date(now.getTime() - 30 * 86_400_000) } },
@@ -254,12 +256,12 @@ function dueRows(db: PrismaClient, now: Date) {
   });
 }
 
-async function markPaid(db: PrismaClient, so: Row, now: Date, how: string) {
+async function markPaid(db: PrismaClient, so: Row, now: Date, how: string, paidFrom?: Account) {
   const paidAt = so.paidAt ?? now;
   await db.supplierOrder.update({ where: { id: so.id }, data: { paymentStatus: "PAID", paidAt, paymentError: null, paymentUnknownAt: null, paymentEscalatedAt: null } });
   await db.orderEvent.create({ data: { orderId: so.orderId, type: "SUPPLIER_PAID", message: `${so.supplier.code} paid ${usd(so.costCents)} (${how})` } });
   // Real supplier money is LIVE in the ledger whatever mode Stripe is in; the sandbox supplier is TEST.
-  await postEntry(db, supplierPaymentEntry({ mode: so.supplier.code === "mock" ? "TEST" : "LIVE", supplierOrderId: so.id, supplierCode: so.supplier.code, orderId: so.orderId, costCents: so.costCents, shippingCents: so.shippingCents, paidAt }))
+  await postEntry(db, supplierPaymentEntry({ mode: so.supplier.code === "mock" ? "TEST" : "LIVE", supplierOrderId: so.id, supplierCode: so.supplier.code, orderId: so.orderId, costCents: so.costCents, shippingCents: so.shippingCents, paidAt, paidFrom }))
     .catch((e) => console.error("ledger: supplier payment not booked", (e as Error).message));
 }
 
@@ -303,6 +305,72 @@ async function reserve(db: PrismaClient, so: Row, wallet: number, walletReadAt: 
   });
 }
 
+/**
+ * CJ Auto Payment path. SMASH never pays these itself: it adds an order to CJ's cart only after the order passes the
+ * per-order cap, the shared daily limit (under the spending lock) and a funding check (CJ wallet balance, or verified
+ * business money when CJ's bound card pays), and marks it SUPPLIER_AUTOPAY (reserved). CJ's own Auto Payment, set in
+ * My CJ, then pays cart orders at the owner's scheduled time. SMASH watches CJ's status and books the payment when CJ
+ * shows it paid; if it is still unpaid long after the daily run the owner is told.
+ */
+async function viaSupplierAutopay(db: PrismaClient, a: SupplierAdapter, so: Row, settings: Awaited<ReturnType<typeof getAutomationSettings>>, now: Date): Promise<PaymentOutcome> {
+  const fromCard = settings.cjAutoPaySource === "CARD";
+  const paidFrom: Account = fromCard ? cardSourceAccount(settings.supplierCardSource) : "cj_wallet";
+  const st = await a.getOrderStatus!(so.externalOrderId!).catch(() => null);
+  if (st?.paid) { await markPaid(db, so, now, fromCard ? "by CJ Auto Payment with the card bound in CJ" : "by CJ Auto Payment from the wallet", paidFrom); return { supplierOrderId: so.id, outcome: "PAID", note: "paid by CJ Auto Payment" }; }
+  if (so.paymentStatus === "SUPPLIER_AUTOPAY") {
+    if (so.cartQueuedAt && now.getTime() - so.cartQueuedAt.getTime() > AUTOPAY_OVERDUE_MS) {
+      await raiseAlert(db, { kind: "supplier_payment_manual", dedupeKey: `autopay-late:${so.id}`, severity: "needs_attention", subject: `CJ Auto Payment has not paid order ${so.order.number}`, message: `It has been in your CJ cart for over a day. Check Auto Payment in My CJ (Settings, Account Security) and the ${fromCard ? "card bound there" : "wallet balance"}. SMASH will not pay it a second way.` }, now);
+    }
+    return { supplierOrderId: so.id, outcome: "UNKNOWN", note: "waiting for CJ Auto Payment" };
+  }
+  if (["REFUNDED", "CANCELLED"].includes(so.order.status)) {
+    await db.supplierOrder.update({ where: { id: so.id }, data: { paymentStatus: "VOID", paymentError: `customer order is ${so.order.status}; not sent to CJ's cart` } });
+    return { supplierOrderId: so.id, outcome: "SKIPPED", note: "customer order cancelled" };
+  }
+  if (so.costCents > settings.maxSpendPerOrderCents) {
+    await db.supplierOrder.update({ where: { id: so.id }, data: { paymentStatus: "MANUAL", paymentError: `cost ${usd(so.costCents)} is over the per-order limit` } });
+    return { supplierOrderId: so.id, outcome: "MANUAL", note: "over per-order limit" };
+  }
+  let wallet: number | null = null;
+  if (!fromCard) { try { wallet = (await a.getBalance!()).availableCents; } catch { return { supplierOrderId: so.id, outcome: "RETRY", note: "could not read the wallet" }; } }
+  const r = await db.$transaction(async (tx) => {
+    await lockSpend(tx);
+    const controls = await tx.controlSettings.findUnique({ where: { id: "singleton" }, select: { dailySupplierSpendCapCents: true } });
+    if ((await supplierSpendToday(tx, now)) + so.costCents > effectiveDailyCap(controls?.dailySupplierSpendCapCents, settings.maxSupplierSpendPerDayCents)) return "OVER_DAILY" as const;
+    if (fromCard) {
+      const f = await businessFunds(tx, "LIVE", { costCents: so.costCents, now });
+      if (!f.ok) return "FUNDS" as const;
+    } else {
+      const pendingHere = await sumCost(tx, { supplierId: so.supplierId, paymentStatus: { in: RESERVED_STATUSES } });
+      if (wallet! - pendingHere - so.costCents < settings.supplierReserveCents) return "FUNDS" as const;
+    }
+    const c = await tx.supplierOrder.updateMany({ where: { id: so.id, paymentStatus: so.paymentStatus!, updatedAt: so.updatedAt }, data: { paymentStatus: "SUPPLIER_AUTOPAY", paymentReservedAt: now, cartQueuedAt: now } });
+    return c.count === 1 ? ("OK" as const) : ("TAKEN" as const);
+  });
+  if (r === "OVER_DAILY") return { supplierOrderId: so.id, outcome: "SKIPPED", note: "daily supplier spend limit reached" };
+  if (r === "TAKEN") return { supplierOrderId: so.id, outcome: "SKIPPED", note: "another worker has it" };
+  if (r === "FUNDS") {
+    await db.supplierOrder.update({ where: { id: so.id }, data: { paymentStatus: "AWAITING_FUNDS" } });
+    return { supplierOrderId: so.id, outcome: "AWAITING_FUNDS" };
+  }
+  try {
+    const res = await a.addToCart!([so.externalOrderId!]);
+    if (res.intercepted.includes(so.externalOrderId!) || !res.added.includes(so.externalOrderId!)) {
+      await db.supplierOrder.update({ where: { id: so.id }, data: { paymentStatus: "UNPAID", cartQueuedAt: null, paymentError: "CJ did not accept the order into the cart" } });
+      await raiseAlert(db, { kind: "supplier_payment_manual", dedupeKey: `cart-refused:${so.id}`, severity: "needs_attention", subject: `CJ held order ${so.order.number} out of the cart`, message: "Check the order in My CJ. SMASH will try again on the next run." }, now);
+      return { supplierOrderId: so.id, outcome: "RETRY", note: "CJ intercepted the order" };
+    }
+    return { supplierOrderId: so.id, outcome: "UNKNOWN", note: "in CJ's cart for Auto Payment" };
+  } catch (e) {
+    // It may or may not be in the cart now; it stays reserved and CJ's status decides.
+    if (e instanceof SupplierError && !e.retryable) {
+      await db.supplierOrder.update({ where: { id: so.id }, data: { paymentStatus: "UNPAID", cartQueuedAt: null, paymentError: (e as Error).message.slice(0, 300) } });
+      return { supplierOrderId: so.id, outcome: "RETRY", note: (e as Error).message };
+    }
+    return { supplierOrderId: so.id, outcome: "UNKNOWN", note: "cart request outcome unknown; watching CJ's status" };
+  }
+}
+
 export async function payDueSupplierOrders(db: PrismaClient, adapters: Map<string, SupplierAdapter>, now = new Date()): Promise<PaymentOutcome[]> {
   const settings = await getAutomationSettings(db);
   // Manual mode: no supplier payment is made without the owner.
@@ -311,6 +379,11 @@ export async function payDueSupplierOrders(db: PrismaClient, adapters: Map<strin
   for (const so of await dueRows(db, now)) {
     const a = adapters.get(so.supplier.code);
     if (!a?.payOrder || !a.getOrderStatus) { out.push({ supplierOrderId: so.id, outcome: "SKIPPED", note: "supplier cannot be paid automatically" }); continue; }
+    if (settings.cjPaymentPath === "CJ_AUTO_PAY" && so.supplier.code === "cj" && a.addToCart && (so.paymentStatus === "UNPAID" || so.paymentStatus === "AWAITING_FUNDS" || so.paymentStatus === "SUPPLIER_AUTOPAY")) {
+      out.push(await viaSupplierAutopay(db, a, so, settings, now));
+      continue;
+    }
+    if (so.paymentStatus === "SUPPLIER_AUTOPAY") { out.push(await viaSupplierAutopay(db, a, so, settings, now)); continue; }
     if (so.paymentStatus === "PAYMENT_UNKNOWN" || so.paymentStatus === "PAYING" || so.paymentStatus === "MANUAL") { out.push(await reconcile(db, a, so, now)); continue; }
     if (["REFUNDED", "CANCELLED"].includes(so.order.status)) {
       await db.supplierOrder.update({ where: { id: so.id }, data: { paymentStatus: "VOID", paymentError: `customer order is ${so.order.status}; not paying the supplier` } });

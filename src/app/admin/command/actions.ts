@@ -159,3 +159,27 @@ export async function bankOpeningAction(fd: FormData) {
   revalidatePath("/admin/command");
   back(`Recorded a business bank balance of $${(cents! / 100).toFixed(2)}.`);
 }
+
+/** Read-only Mercury token so SMASH can verify the business bank balance. It is stored encrypted and never shown. */
+export async function bankConnectAction(fd: FormData) {
+  await requireAdmin();
+  if (!checkPassword(String(fd.get("password") ?? ""))) back("Wrong password. Nothing changed.");
+  const { saveMercuryToken, refreshMercury } = await import("@/lib/finance/bank");
+  try { await saveMercuryToken(db, String(fd.get("token") ?? ""), String(fd.get("accountId") ?? "").trim() || undefined); } catch (e) { back((e as Error).message); }
+  const cents = await refreshMercury(db);
+  await audit("bank.connect", { provider: "mercury", ok: cents !== null });
+  revalidatePath("/admin/command");
+  back(cents === null ? "Saved, but Mercury did not return a balance. Check the token is read-only and active." : `Bank connected: $${(cents / 100).toFixed(2)} available.`);
+}
+
+/** How CJ is paid: SMASH from the wallet, or CJ's own Auto Payment (wallet or bound card) for orders SMASH adds to the cart. */
+export async function cjPathAction(fd: FormData) {
+  await requireAdmin();
+  if (!checkPassword(String(fd.get("password") ?? ""))) back("Wrong password. Nothing changed.");
+  const path = fd.get("path") === "CJ_AUTO_PAY" ? "CJ_AUTO_PAY" : "SMASH_WALLET";
+  const source = fd.get("source") === "CARD" ? "CARD" : "WALLET";
+  await db.automationSettings.upsert({ where: { id: "singleton" }, update: { cjPaymentPath: path, cjAutoPaySource: source }, create: { cjPaymentPath: path, cjAutoPaySource: source } });
+  await audit("settings.cj-payment", { path, source });
+  revalidatePath("/admin/command");
+  back(path === "CJ_AUTO_PAY" ? "CJ Auto Payment path is on. Turn on Auto Payment in My CJ too." : "SMASH pays CJ from the wallet.");
+}

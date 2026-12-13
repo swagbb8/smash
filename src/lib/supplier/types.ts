@@ -136,6 +136,8 @@ export interface SupplierAdapter {
   getBalance?(): Promise<{ availableCents: number }>;
   /** Optional: pay an order that was created unpaid, from the supplier wallet. */
   payOrder?(paymentRef: string): Promise<void>;
+  /** Optional (CJ): add created orders to the supplier's cart, where the supplier's own scheduled Auto Payment pays them. */
+  addToCart?(externalOrderIds: string[]): Promise<{ added: string[]; intercepted: string[] }>;
   /** Optional: the supplier's own status for an order (used to check a payment before any retry). */
   getOrderStatus?(externalOrderId: string): Promise<SupplierOrderStatusView | null>;
   /** Optional: the catalogue size, only where the supplier API reports one (used for the import ETA). */

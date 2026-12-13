@@ -125,7 +125,7 @@ async function assignLines(tx: Tx, supplierOrderId: string, supplierId: string, 
 }
 
 class FundsWait extends Error {
-  constructor(public readonly availableCents: number) { super("waiting for business funds"); }
+  constructor(public readonly availableCents: number, public readonly why: string) { super("waiting for business funds"); }
 }
 const usd = (c: number) => `$${(c / 100).toFixed(2)}`;
 
@@ -138,8 +138,8 @@ async function lockedFundsGate(tx: Tx, supplierId: string, costCents: number, ex
   const sup = await tx.supplier.findUnique({ where: { id: supplierId }, select: { fundingType: true, code: true } });
   if (sup?.fundingType !== "CARD_AUTO_BILLING") return null;
   const mode = sup.code === "mock" ? "TEST" as const : "LIVE" as const;
-  const f = await businessFunds(tx, mode, { excludeSupplierOrderId: excludeId });
-  if (f.availableCents < costCents) throw new FundsWait(f.availableCents);
+  const f = await businessFunds(tx, mode, { excludeSupplierOrderId: excludeId, costCents });
+  if (!f.ok) throw new FundsWait(f.availableCents, f.reason);
   return { mode, code: sup.code };
 }
 
@@ -349,10 +349,10 @@ export async function submitOrderToSuppliers(
     } catch (e) {
       if (e instanceof StockRaceLost) { await onStockRace(e); continue; }
       if (e instanceof FundsWait) {
-        const msg = `${g.code}: waiting for business money (${usd(e.availableCents)} available, ${usd(g.cost)} needed); it goes out automatically once settled sales reach the business bank`;
+        const msg = `${g.code}: waiting for business money (${usd(Math.max(0, e.availableCents))} available, ${usd(g.cost)} needed): ${e.why}`;
         results.push({ supplierCode: g.code, outcome: "SKIPPED", reason: msg });
         await recordOnce(db, orderId, "SUPPLIER_HELD", msg);
-        await raiseOwnerAlert(db, { kind: "spend.limit", dedupeKey: `funds-wait:${now.toISOString().slice(0, 10)}`, subject: "Orders are waiting for business money", message: `At least one order is waiting until settled sales are paid out to the business bank (Stripe usually pays out about 2 business days after a sale). It will go out by itself. To send orders sooner, switch to Funded automatic and approve an operating float.` }, now);
+        await raiseOwnerAlert(db, { kind: "spend.limit", dedupeKey: `funds-wait:${now.toISOString().slice(0, 10)}`, subject: "Orders are waiting for business money", message: `At least one order is waiting for verified business money. It goes out by itself when settled sales arrive or a verified balance covers it. To send orders sooner, connect the bank (read-only) or switch to Funded automatic with an approved float.` }, now);
         continue;
       }
       if (e instanceof SpendRaceLost) {

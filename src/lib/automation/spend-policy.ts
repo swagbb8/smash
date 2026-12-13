@@ -27,7 +27,7 @@ export async function supplierSpendToday(tx: Tx, now: Date, excludeId?: string):
   const where: Prisma.SupplierOrderWhereInput = {
     ...not,
     OR: [
-      { supplier: { fundingType: { in: [...PREPAID_FUNDING] } }, OR: [{ paymentStatus: "PAID", paidAt: { gte: day } }, { paymentStatus: { in: ["PAYING", "PAYMENT_UNKNOWN"] } }] },
+      { supplier: { fundingType: { in: [...PREPAID_FUNDING] } }, OR: [{ paymentStatus: "PAID", paidAt: { gte: day } }, { paymentStatus: { in: ["PAYING", "PAYMENT_UNKNOWN", "SUPPLIER_AUTOPAY"] } }] },
       { supplier: { fundingType: { notIn: [...PREPAID_FUNDING] } }, createdAt: { gte: day }, status: { in: ["PENDING", "SUBMITTED", "CONFIRMED", "SHIPPED"] } },
     ],
   };

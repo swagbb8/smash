@@ -71,6 +71,7 @@ enum SupplierPaymentStatus {
   MANUAL // over a limit or failed repeatedly; the owner decides
   PAYMENT_UNKNOWN // the payment call timed out or was interrupted; reconciled read-only, never paid again automatically. Stays reserved until the supplier says paid.
   VOID // the customer order was cancelled or refunded; the supplier will not be paid
+  SUPPLIER_AUTOPAY // queued in CJ's cart for CJ's own scheduled Auto Payment (wallet or bound card); reserved until CJ shows it paid
 }
 
 enum SupplierOrderStatus {
@@ -455,6 +456,7 @@ model SupplierOrder {
   paymentReservedAt  DateTime? // when this payment's amount was reserved against the daily budget
   paymentUnknownAt   DateTime? // when the payment outcome became uncertain
   paymentEscalatedAt DateTime? // when the owner was asked to check an uncertain payment (it stays reserved)
+  cartQueuedAt       DateTime? // when SMASH added this order to CJ's cart for CJ Auto Payment
   assignments        FulfillmentAssignment[]
   createdAt          DateTime                @default(now())
   updatedAt          DateTime                @updatedAt
@@ -1067,6 +1069,9 @@ model AutomationSettings {
   fundedFloatCents            Int         @default(0) // FUNDED_AUTOMATIC: business money the owner approved to front orders before payments settle
   fundedFloatApprovedAt       DateTime?
   supplierCardSource          String      @default("BUSINESS_DEBIT") // card on file at card-billed suppliers: BUSINESS_DEBIT | CREDIT_CARD | ISSUING
+  cjPaymentPath               String      @default("SMASH_WALLET") // SMASH_WALLET (SMASH pays from the CJ wallet) | CJ_AUTO_PAY (SMASH adds funded orders to CJ's cart; CJ's Auto Payment pays them)
+  cjAutoPaySource             String      @default("WALLET") // what CJ Auto Payment uses: WALLET | CARD (the card bound in CJ)
+  maxFundingWaitDays          Int         @default(7) // after this the owner is asked what to do with an order still waiting for funds
   updatedAt                   DateTime    @updatedAt
 }
 
@@ -1463,4 +1468,28 @@ enum FundingMode {
   SELF_FUNDING // supplier purchases only from business money already received (settled sales paid out to the business bank)
   FUNDED_AUTOMATIC // plus an operating float the owner approved, so orders go out before payments settle
   MANUAL // every supplier purchase and payment waits for the owner
+}
+
+/// Read-only money sources used to verify balances (never to move money). Credentials are encrypted; account numbers are never stored.
+model FinanceConnection {
+  code                 String    @id // "mercury" | "stripe-issuing"
+  encryptedCredentials String?
+  accountId            String?
+  accountName          String?
+  availableCents       Int?
+  checkedAt            DateTime?
+  status               String    @default("NOT_CONNECTED") // NOT_CONNECTED | CONNECTED | ERROR | UNAVAILABLE
+  lastError            String?
+  updatedAt            DateTime  @updatedAt
+}
+
+/// Stripe Issuing virtual cards SMASH created for suppliers. Only the last four digits are kept; the full number and code stay with Stripe.
+model IssuingCard {
+  id           String   @id // Stripe card id (ic_...)
+  supplierCode String
+  last4        String
+  perAuthCents Int
+  dailyCents   Int
+  status       String
+  createdAt    DateTime @default(now())
 }

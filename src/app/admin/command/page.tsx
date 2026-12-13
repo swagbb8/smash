@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { db } from "@/lib/db";
 import { commandCenter, LINKS } from "@/lib/admin/command-center";
-import { bankOpeningAction, fundingModeAction, manualDistributionAction, masterPauseAction, payoutSettingsAction, supplierPaymentsAction, testAllAction, walletTopUpAction } from "./actions";
+import { bankConnectAction, bankOpeningAction, cjPathAction, fundingModeAction, manualDistributionAction, masterPauseAction, payoutSettingsAction, supplierPaymentsAction, testAllAction, walletTopUpAction } from "./actions";
 
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "Command center", robots: { index: false } };
@@ -245,7 +245,7 @@ function FundingSection({ f }: { f: FundingView }) {
 
 type BusinessView = Awaited<ReturnType<typeof commandCenter>>["business"];
 const MODES = [
-  { id: "SELF_FUNDING", title: "Self-funding (recommended)", text: "Card-billed suppliers are paid only with business money already in: sales Stripe has paid out to your business bank. If there isn't enough yet, orders wait (usually 2 business days) and go out by themselves. Never your personal money." },
+  { id: "SELF_FUNDING", title: "Self-funding (recommended)", text: "Card-billed suppliers are paid only with verified business money: the Stripe card's balance or the business bank's balance read from the bank. If there isn't enough yet, orders wait for settled sales and go out by themselves. Never your personal money." },
   { id: "FUNDED_AUTOMATIC", title: "Funded automatic", text: "Like self-funding, plus an operating float you approve, so orders go out right away and settled sales refill it." },
   { id: "MANUAL", title: "Manual", text: "Every supplier order and payment waits for your approval." },
 ] as const;
@@ -255,12 +255,19 @@ function FundingModeSection({ b }: { b: BusinessView }) {
   return (
     <section aria-labelledby="mode-h" className="space-y-3 rounded-2xl border p-4">
       <h2 id="mode-h" className="font-extrabold">How suppliers get paid</h2>
-      <div className="rounded-2xl bg-neutral-50 p-4">
-        <p className="text-xs font-semibold text-neutral-600">Business money available for card-billed suppliers</p>
-        <p className="mt-1 text-3xl font-extrabold tabular-nums">{$(Math.max(0, f.availableCents))}</p>
-        <p className="mt-1 text-xs text-neutral-600">Business bank in the books {$(f.bankCents)}{f.floatCents ? ` + approved float ${$(f.floatCents)}` : ""} − reserve {$(f.reserveCents)}{f.inFlightCents ? ` − orders being placed ${$(f.inFlightCents)}` : ""}{f.heldCents ? ` − open checkouts ${$(f.heldCents)}` : ""}.</p>
-        {b.waiting ? <p className="mt-2 text-sm font-semibold text-amber-800">{b.waiting} order{b.waiting === 1 ? " is" : "s are"} waiting for settled sales.</p> : null}
+      <div className={`rounded-2xl p-4 ${f.verifiedCents === null && !f.floatCents ? "bg-amber-50 ring-1 ring-amber-300" : "bg-neutral-50"}`}>
+        <p className="text-xs font-semibold text-neutral-600">Business money SMASH may use for card-billed suppliers</p>
+        <p className="mt-1 text-3xl font-extrabold tabular-nums">{f.verifiedCents === null && !f.floatCents ? "Not verified" : $(Math.max(0, f.availableCents))}</p>
+        <p className="mt-1 text-xs text-neutral-600">{f.sourceName ? `${f.sourceName}, checked ${ago(f.checkedAt)}` : "No verified balance: connect the bank (read-only) or the Stripe card. The books alone never approve spending."}{f.floatCents ? `; approved float left ${$(f.floatCents)}` : ""}; reserve {$(f.reserveCents)}.</p>
+        {b.waiting ? <p className="mt-2 text-sm font-semibold text-amber-800">{b.waiting} order{b.waiting === 1 ? " is" : "s are"} waiting for business money.</p> : null}
       </div>
+      <ol className="list-decimal space-y-1 pl-5 text-xs text-neutral-700">
+        <li>Sales money through the Stripe card (Issuing): {b.issuing?.status === "CONNECTED" ? `connected, ${$(b.issuing.availableCents ?? 0)} on the card` : "not available yet (Stripe has to approve Issuing)"}{b.cards.length ? `; cards ${b.cards.map((c) => `${c.supplierCode} ••${c.last4}`).join(", ")}` : ""}</li>
+        <li>Verified business bank: {b.bank?.status === "CONNECTED" ? `${b.bank.accountName ?? "connected"}, checked ${ago(b.bank.checkedAt)}` : b.bank?.status === "ERROR" ? `error: ${b.bank.lastError}` : "not connected"}</li>
+        <li>Your approved float (Funded automatic)</li>
+        <li>Otherwise the order waits for settled sales; customers see the expected date before paying</li>
+        <li>Orders still waiting after {b.settings.maxFundingWaitDays} days are sent to you to fund or refund</li>
+      </ol>
       <form action={fundingModeAction} className="space-y-2 text-sm">
         {MODES.map((m) => (
           <label key={m.id} className="flex gap-3 rounded-xl border p-3">
@@ -285,7 +292,27 @@ function FundingModeSection({ b }: { b: BusinessView }) {
           </form>
         </details>
       ) : null}
-      <p className="text-xs text-neutral-500">Keep Stripe paying out automatically to the business bank so sales refill it. CJ has no automatic top-up through its API, so its wallet is topped up from the business bank or business card when the forecast below says so.</p>
+      <details className="text-sm">
+        <summary className="cursor-pointer font-semibold">Connect the business bank (read-only)</summary>
+        <form action={bankConnectAction} className="mt-2 space-y-2">
+          <p className="text-neutral-700">Mercury business banking: create a read-only API token in Mercury (Settings, API tokens) and paste it here. SMASH only reads the balance; it cannot move money with a read-only token.</p>
+          <label className="block font-semibold">Mercury read-only token<input name="token" type="password" autoComplete="off" className="mt-1 block h-11 w-full rounded-xl border px-3" /></label>
+          <label className="block font-semibold">Account ID (optional; default is the first checking account)<input name="accountId" autoComplete="off" className="mt-1 block h-11 w-full rounded-xl border px-3" /></label>
+          <label className="block font-semibold">Admin password<input name="password" type="password" autoComplete="current-password" className="mt-1 block h-11 w-full rounded-xl border px-3" /></label>
+          <button className="min-h-11 rounded-full bg-neutral-900 px-5 font-extrabold text-white">Connect bank</button>
+        </form>
+      </details>
+      <details className="text-sm">
+        <summary className="cursor-pointer font-semibold">How CJ is paid ({b.settings.cjPaymentPath === "CJ_AUTO_PAY" ? `CJ Auto Payment, ${b.settings.cjAutoPaySource === "CARD" ? "card" : "wallet"}` : "SMASH from the wallet"})</summary>
+        <form action={cjPathAction} className="mt-2 space-y-2">
+          <label className="flex gap-3 rounded-xl border p-3"><input type="radio" name="path" value="SMASH_WALLET" defaultChecked={b.settings.cjPaymentPath !== "CJ_AUTO_PAY"} className="mt-1 size-5" /><span><b>SMASH pays from the CJ wallet</b><span className="block text-neutral-700">Each funded order is paid right away from the wallet you keep topped up.</span></span></label>
+          <label className="flex gap-3 rounded-xl border p-3"><input type="radio" name="path" value="CJ_AUTO_PAY" defaultChecked={b.settings.cjPaymentPath === "CJ_AUTO_PAY"} className="mt-1 size-5" /><span><b>CJ Auto Payment</b><span className="block text-neutral-700">SMASH puts each funded order in your CJ cart; CJ pays cart orders once a day at your chosen time with the wallet or the card bound in CJ. Turn it on in My CJ: Settings, Account Security, Auto Payment. SMASH never pays these itself, so nothing is paid twice.</span></span></label>
+          <label className="block font-semibold">CJ Auto Payment uses<select name="source" defaultValue={b.settings.cjAutoPaySource} className="mt-1 block h-11 w-full rounded-xl border px-3"><option value="WALLET">The CJ wallet</option><option value="CARD">The card bound in CJ (business card or Stripe card)</option></select></label>
+          <label className="block font-semibold">Admin password<input name="password" type="password" autoComplete="current-password" className="mt-1 block h-11 w-full rounded-xl border px-3" /></label>
+          <button className="min-h-11 rounded-full bg-neutral-900 px-5 font-extrabold text-white">Save</button>
+          <p className="text-xs text-neutral-500">Emergency pause stops SMASH adding orders to the cart, but orders already in your CJ cart are paid by CJ on schedule: switch Auto Payment off in My CJ during a pause.</p>
+        </form>
+      </details>
     </section>
   );
 }

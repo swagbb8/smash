@@ -53,7 +53,7 @@ export async function commandCenter(db: PrismaClient, now = new Date()) {
   const money = await moneyPanel(db, { liveCheckoutEnabled: !!controls?.liveCheckoutEnabled }, now);
 
   const funding = await supplierFunding(db, "cj", now);
-  const business = { funds: await businessFunds(db, "LIVE"), settings, hasOpening: !!(await db.journalEntry.findFirst({ where: { source: "bank:opening", mode: "LIVE" }, select: { id: true } })), waiting: await db.orderEvent.count({ where: { type: "SUPPLIER_HELD", message: { contains: "waiting for business money" }, createdAt: { gte: new Date(now.getTime() - 3 * 86_400_000) }, order: { status: "PAID" } } }) };
+  const business = { funds: await businessFunds(db, "LIVE"), settings, bank: await db.financeConnection.findUnique({ where: { code: "mercury" }, select: { status: true, accountName: true, checkedAt: true, lastError: true } }), issuing: await db.financeConnection.findUnique({ where: { code: "stripe-issuing" }, select: { status: true, checkedAt: true, availableCents: true, lastError: true } }), cards: await db.issuingCard.findMany({ select: { supplierCode: true, last4: true, status: true } }), hasOpening: !!(await db.journalEntry.findFirst({ where: { source: "bank:opening", mode: "LIVE" }, select: { id: true } })), waiting: await db.orderEvent.count({ where: { type: "SUPPLIER_HELD", message: { contains: "waiting for business money" }, createdAt: { gte: new Date(now.getTime() - 3 * 86_400_000) }, order: { status: "PAID" } } }) };
   return {
     money,
     funding,

@@ -49,7 +49,7 @@ describe("self-funding: card-billed suppliers are paid only with business money 
     expect(first[0]).toMatchObject({ outcome: "SKIPPED" });
     expect(first[0].reason).toMatch(/waiting for business money/);
     expect(mock.submitted.size).toBe(0);
-    expect(await fulfillmentDelayNotice(db)).toMatch(/2 to 4 days/);
+    expect(await fulfillmentDelayNotice(db)).toMatch(/payments clear/);
 
     await payout(cost + 500);
     const second = await submitOrderToSuppliers(db, order.id, adapters, controls);
