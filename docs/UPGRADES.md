@@ -6,6 +6,16 @@ and unfilled kit slots, within CJ's daily allowance), then tests, deploys the pr
 Ground rules for every run: preview only (never remove the password or go public), no live payments, no spending, no
 new paid services, SMASH Drink Lab stays deferred, foods/drinks/supplements stay held until labels are reviewed.
 
+## LAUNCH MODE (Ash, Dec 12 9pm): no new features until SMASH is public and taking orders
+Verified Dec 12 (local copy of the store, Stripe TEST mode): cart > Stripe Checkout (test card) > signed payment event >
+order PAID > real CJ order created unpaid (SD2612130455480659200, $5.60) > deleted at CJ; stripe-test-verify passed (payment,
+refund, session expiry, ledger matches Stripe). Saved on Neon: identity (support Ashtonauto07@gmail.com, no address shown),
+shipping rule supplier_quote, caps $100/day $60/order. Waiting on Ash (checklist sent): Stripe activation + live key in
+/admin/setup; hosting (Netlify Personal $9/mo on mockingstreak109@gmail.com, or free on Dec 27); a business account for paying CJ
+(Mercury) since he will not prefund; Illinois sales tax registration; policies reviewed. When hosting exists: set
+NEXT_PUBLIC_SITE_URL to the public URL BEFORE building (it is baked in at build), remove PREVIEW_PASSWORD for production,
+ALLOW_LIVE_STRIPE=true only after his live key + tick, then a real small purchase with his OK.
+
 ## Standing directive from Ash (Dec 12, read first every run)
 Treat SMASH as your own business. Understand the whole vision (docs/STATE.md), research the best solutions, connect as many
 legitimate suppliers as possible, automate everything commercially feasible, and keep improving the site. Never stop at the
