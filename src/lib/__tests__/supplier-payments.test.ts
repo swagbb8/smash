@@ -9,7 +9,7 @@ const db = new PrismaClient();
 beforeAll(async () => { await db.$connect(); });
 afterAll(async () => { await db.$disconnect(); });
 beforeEach(async () => {
-  await db.$executeRawUnsafe(`TRUNCATE "JournalEntry","CheckoutReservation","AutomationAlert","OrderEvent","SupplierOrder","Order","Supplier","AutomationSettings" RESTART IDENTITY CASCADE`);
+  await db.$executeRawUnsafe(`TRUNCATE "JournalEntry","CheckoutReservation","AutomationAlert","OrderEvent","SupplierOrder","Order","Supplier","AutomationSettings","ControlSettings","FinanceConnection" RESTART IDENTITY CASCADE`);
 });
 
 type FakeOpts = { wallet?: number; paidAlready?: boolean; payThrows?: boolean | "refused" | "timeout"; paidAfterError?: boolean; statusLag?: number; payDelayMs?: number };
@@ -101,7 +101,7 @@ describe("automatic supplier payment", () => {
     await setup();
     const ok = fake({ payThrows: true, paidAfterError: true });
     expect((await payDueSupplierOrders(db, ok.adapters))[0]).toMatchObject({ outcome: "PAID", note: "confirmed after an error" });
-    await db.$executeRawUnsafe(`TRUNCATE "JournalEntry","CheckoutReservation","AutomationAlert","OrderEvent","SupplierOrder","Order","Supplier","AutomationSettings" RESTART IDENTITY CASCADE`);
+    await db.$executeRawUnsafe(`TRUNCATE "JournalEntry","CheckoutReservation","AutomationAlert","OrderEvent","SupplierOrder","Order","Supplier","AutomationSettings","ControlSettings","FinanceConnection" RESTART IDENTITY CASCADE`);
     const so = await setup();
     const bad = fake({ payThrows: "refused" });
     expect((await payDueSupplierOrders(db, bad.adapters))[0].outcome).toBe("RETRY");

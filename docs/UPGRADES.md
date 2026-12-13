@@ -6,6 +6,21 @@ and unfilled kit slots, within CJ's daily allowance), then tests, deploys the pr
 Ground rules for every run: preview only (never remove the password or go public), no live payments, no spending, no
 new paid services, SMASH Drink Lab stays deferred, foods/drinks/supplements stay held until labels are reviewed.
 
+## Standing directive from Ash (Dec 12, read first every run)
+Treat SMASH as your own business. Understand the whole vision (docs/STATE.md), research the best solutions, connect as many
+legitimate suppliers as possible, automate everything commercially feasible, and keep improving the site. Never stop at the
+first solution; look for better alternatives. Keep every unfinished objective (the Next list below) and resume it each run.
+Make your own technical decisions. Involve Ash only when something truly needs him (his accounts, identity, money, or an
+approval the rules require), and then give the exact link, the button, the reason and the cost. Success = working results,
+not plans. Safety rules below still apply (no live payments, spending or publishing without his approval).
+
+Each run, in this order: (1) grow the catalogue (CJ allowance resets 6pm Chicago; target thin Build Mode slots and
+departments: see "Build Mode gaps" below), (2) take the top Next item and ship it with tests, (3) verify on the preview.
+
+### Build Mode gaps (from the live catalogue, Dec 12)
+fishing-kit 1/7 (needs rod, reel, tackle box), camping-for-two 2/7 (tent, sleeping bag), car-detailing (microfiber towels,
+wash mitt), home-gym (yoga mat). Import these first.
+
 ## CJ API points (read before importing)
 - Every CJ account gets 50,000 points a day (reset 00:00 UTC = 6 pm Chicago), refilled at about 35 a minute. listV2 costs 50 a page; product, stock and freight lookups cost 10 each. So about 1,500 to 2,500 new products a day on the free account. Orders add points ($1 = 100 points).
 - CJ suspends API access after 30 days with no orders; reactivate on the CJ API page (no ticket).
@@ -19,6 +34,8 @@ new paid services, SMASH Drink Lab stays deferred, foods/drinks/supplements stay
 - On the Free plan Netlify pauses every site on the team once credits run out, so keep preview traffic light.
 
 ## Done
+- 2026-12-12 Build Mode (/build): 8 projects (gaming setup, fishing kit, puppy starter, car detailing, home gym, bedroom makeover, home office, camping for two) filled from the live catalogue by fixed rules (budget shares by weight, required first, optional while money remains, upgrades with leftovers, swaps kept, no product used twice, missing items reported, never invented); shipping from the checkout calculation; add all or one at a time; budget and swaps live in the link, so projects save and share by URL; "Build" chip in the header. Live fill on Neon: home office 8/8, gaming 6/8, puppy 7/8, bedroom 6/7, home gym 5/8, detailing 5/7, camping 2/7, fishing 1/7
+- 2026-12-12 Catalogue: +201 CJ products from a manual sweep (6pm allowance reset)
 - 2026-12-12 Autonomous funding: CJ Auto Payment path (CJ docs: Auto Payment pays cart orders daily at a scheduled time from the wallet or a bound Stripe card; createOrderV2 payType 3 skips the cart, so SMASH adds each funded order with POST /shopping/order/addCart and never pays it itself; SUPPLIER_AUTOPAY status counts against the shared daily limit; paid status read from CJ and booked; intercepted and late payments alerted; switching paths never pays twice); funding priority (Stripe card balance, verified business bank, approved float as a rolling 7-day allowance, then wait, then owner after N days; only balances read in the last 30 minutes count, charges since the read subtracted; books alone never approve spending); read-only Mercury bank balance (token encrypted, no account numbers kept); Stripe Issuing module (verified card balance, supplier cards with per-charge and daily limits and last-4 only, real-time authorization approve/decline that must match an order SMASH sent that supplier, emergency pause declines); customers see Stripe's real availability date instead of a fixed number of days
 - 2026-12-12 Self-funding: three modes in the command center (Self-funding default, Funded automatic with an owner-approved float, Manual), switched with the admin password; card-billed suppliers are paid only from business money in the books (Stripe payouts to the business bank, plus an opening balance the owner can record once, plus the approved float), checked under the shared spending lock, so orders wait for settled sales instead of using personal money (tested: wait then send, two at once with money for one, float limits, unapproved float ignored); each card charge is booked when the supplier accepts the order (business debit, business credit card or a Stripe Issuing card, the owner's choice); manual mode holds every order and stops automatic payments; the router prefers suppliers that bill automatically (+3% for a wallet you top up, +8% for manual payment) unless the other is genuinely cheaper; the cart warns customers about a delay only while orders are actually waiting; earnings section now shows sales, supplier costs, shipping, fees, tax owed, refunds and disputes from the books
 - 2026-12-12 Supplier expansion cycle: Prodigi adapter (new, from the public v4 docs; sandbox by default; designs-on-SKUs templates; prices from Prodigi quotes in USD only; ordering off until switched on; idempotent orders; tracking and cancel; 4 recorded-response tests); Supplier Network page (/admin/network) with honest maturity from evidence (code, saved keys, passed test, live products, accepted orders, payments), filters (department, free/paid, automatic billing, public docs, US warehouse, status), sign-up and docs links, a ready-to-send access request for suppliers whose API or feed is private (Eprolo, HyperSKU, Banggood, TeleDynamics, Kole, Essential Pet, Matterhorn), and password-protected "approve for real orders" only after ordering and payment are verified; one daily supplier-spending limit across every supplier and payment method (card-billed orders count when submitted, CJ when paid, same lock; tested with a CJ payment and a card-billed order at the same moment); built suppliers get their payment method when first connected (CJ prepaid; Printful, Printify, Prodigi card-billed); scripts/stripe-test-verify.ts for a real Stripe test-mode run (payment, refund, checkout session expiry and reservation release, ledger sync and reconciliation, webhook signature), blocked locally because the saved test key is a placeholder
@@ -49,7 +66,6 @@ new paid services, SMASH Drink Lab stays deferred, foods/drinks/supplements stay
 - [ ] Stripe Issuing go-live (owner applies; Stripe approves): create the cardholder, cards per supplier, automatic transfers from the payments balance (Stripe's Balance Transfer API is a private beta), refund transactions into the books
 - [ ] Gooten adapter (public docs), Kole feed mapping, Eprolo/HyperSKU once they send docs
 - [ ] Operating payouts when Stripe's schedule is manual (today self-funding expects Stripe to pay out automatically to the business bank)
-- [ ] Build Mode (projects with a budget from the live catalog: gaming setup, fishing, dog starter, detailing, bedroom, home gym), saved and shareable, deterministic
 - [ ] Original SMASH designs (hosted on the production site) as Prodigi and Printify templates, once Cloud Run is live (Netlify preview is password-protected, so suppliers cannot fetch artwork from it)
 Order from the Dec 12 engineering directive (Priority 0 is done):
 - [ ] Ledger next: book customer refunds issued from the admin (refund_liabilities) before Stripe settles them; monthly money report from the books; sales-tax remittance entry

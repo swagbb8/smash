@@ -55,6 +55,13 @@ export const NEVER_SELL_RULES: NeverSellRule[] = [
   { id: "childrens-product", label: "Children's product (needs a Children's Product Certificate under CPSIA)", severity: "REVIEW", titleOnly: true,
     terms: [w("kids?|kid's|children'?s?|childrens|child|toddlers?|infants?|newborns?|bab(?:y|ies)(?!\\s*(?:blue|pink|breath|hair|oil|powder\\s+scent))|little\\s+(?:girls?|boys?)|girls'|boys'|for\\s+(?:girls|boys)|nursery|cribs?|pacifiers?|teethers?|strollers?|onesies?|baby\\s*shower")],
     categoryTerms: [w("kids|children|baby|babies|toddlers?|infants?|mother\\s*(?:&|and)\\s*kids|maternity\\s*(?:&|and)\\s*baby")] },
+  // Sexual and adult products are not part of the store at all (the CJ "Adult Wellness" category is excluded from
+  // imports, but keyword searches can still return them under other categories).
+  { id: "adult-products", label: "Adult and sexual products", severity: "HARD", titleOnly: true,
+    terms: [w("dildos?|vibrators?(?!\\s*(?:motor|plate|platform|machine))|vibrating\\s+(?:toys?|eggs?|wands?|panties)|realistic\\s+penis(?:es)?|penis(?:es)?|sex\\s*toys?|adult\\s+toys?|masturbat\\w*|butt\\s+plugs?|anal\\s+(?:plugs?|beads?|toys?)|fleshlights?|bdsm|bondage|erotic|nipple\\s+clamps?|cock\\s+rings?|strap-?ons?|sex\\s+dolls?|love\\s+dolls?|g-?spot|clitoral|prostate\\s+massager")] },
+  // Over-the-counter drugs are FDA-regulated (drug facts labels, claims): held for the owner like other ingestibles.
+  { id: "otc-drugs", label: "Over-the-counter drugs and medicated products", severity: "REVIEW", titleOnly: true,
+    terms: [w("eye\\s*drops?|ear\\s*drops?|nasal\\s+sprays?|medicated|lidocaine|benzocaine|hydrocortisone|antifungal|anti-fungal|hemorrhoids?|wart\\s+remov\\w*|minoxidil|hair\\s+(?:loss|growth)\\s+(?:treatment|serum|spray)|pain\\s+relief\\s+(?:cream|gel|patch(?:es)?|ointment|spray)|analgesic|antiseptic\\s+(?:cream|ointment)|cold\\s+sore|whitening\\s+strips?")] },
   { id: "medical-device", label: "Medical devices and health claims", severity: "REVIEW",
     terms: [w("medical\\s+devices?|blood\\s+pressure\\s+monitor|glucose\\s+(?:meter|monitor)|pulse\\s+oximeter|hearing\\s+aids?|contact\\s+lenses|cosmetic\\s+lenses|colou?red\\s+contacts|syringes?|needles?\\s+for\\s+injection|surgical|diagnostic\\s+test|covid\\s+test|pregnancy\\s+test")] },
 ];

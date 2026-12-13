@@ -96,3 +96,17 @@ export async function addKitToCartAction(formData: FormData) {
   revalidatePath("/", "layout");
   redirect(`/cart?kit=${encodeURIComponent(kit.slug)}&added=${added}`);
 }
+
+/** Build Mode: adds every chosen item to the cart. An item that sold out since the page loaded is skipped. */
+export async function addBuildToCartAction(formData: FormData) {
+  const variants = formData.getAll("variant").map(String).filter((v) => /^[a-z0-9]{8,40}$/i.test(v)).slice(0, 20);
+  const back = String(formData.get("back") ?? "/build");
+  const id = await visitorId();
+  let added = 0;
+  for (const v of variants) {
+    try { await addToCart(id, v, 1); added++; } catch { /* skipped */ }
+  }
+  revalidatePath("/cart");
+  revalidatePath("/", "layout");
+  redirect(`/cart?added=${added}&from=${encodeURIComponent(back.startsWith("/build/") ? back : "/build")}`);
+}

@@ -9,7 +9,7 @@ import type { SupplierAdapter, SupplierOrderStatusView } from "../supplier/types
 
 const db = new PrismaClient({ datasources: { db: { url: process.env.TEST_DATABASE_URL } } });
 beforeAll(async () => { await db.$connect(); });
-afterAll(async () => { await db.$disconnect(); });
+afterAll(async () => { await db.$executeRawUnsafe(`TRUNCATE "ControlSettings","IssuingCard","FinanceConnection" RESTART IDENTITY CASCADE`); await db.$disconnect(); });
 beforeEach(async () => {
   await db.$executeRawUnsafe(`TRUNCATE "IssuingCard","FinanceConnection","JournalEntry","AutomationAlert","AutomationSettings","OrderEvent","SupplierOrder","Order","Supplier","ControlSettings","AuditLog","CheckoutReservation" RESTART IDENTITY CASCADE`);
 });
