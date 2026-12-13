@@ -41,6 +41,14 @@ interface PfyOrder {
   fulfilled_at?: string; created_at?: string;
 }
 
+export interface PfyBlueprint { id: number; title: string; brand?: string; model?: string; description?: string }
+export interface PfyCatalogVariant { id: number; title: string; options?: { color?: string; size?: string }; placeholders?: { position: string; width: number; height: number }[] }
+export interface PfyCreateProduct {
+  title: string; description: string; tags: string[]; blueprint_id: number; print_provider_id: number;
+  variants: { id: number; price: number; is_enabled: boolean }[];
+  print_areas: { variant_ids: number[]; placeholders: { position: string; images: { id: string; x: number; y: number; scale: number; angle: number }[] }[] }[];
+}
+
 /** Used only for catalogue freight estimates when no customer address is known (owner is in Illinois). */
 export const ESTIMATE_REGION_US = "IL";
 
@@ -238,6 +246,66 @@ export class PrintifyAdapter implements SupplierAdapter {
       throw e;
     }
     return mapPrintifyStatus(o);
+  }
+
+  // --- Product creation for SMASH Originals (documented Catalog, Uploads and Products endpoints) ---
+
+  async catalogBlueprints(): Promise<PfyBlueprint[]> {
+    return (await this.http.get<PfyBlueprint[]>("/v1/catalog/blueprints.json")).data ?? [];
+  }
+
+  async catalogProviders(blueprintId: number): Promise<{ id: number; title: string }[]> {
+    return (await this.http.get<{ id: number; title: string }[]>(`/v1/catalog/blueprints/${blueprintId}/print_providers.json`)).data ?? [];
+  }
+
+  async catalogProvider(providerId: number): Promise<{ id: number; title: string; location?: { country?: string; region?: string } }> {
+    return (await this.http.get<{ id: number; title: string; location?: { country?: string; region?: string } }>(`/v1/catalog/print_providers/${providerId}.json`)).data;
+  }
+
+  async catalogVariants(blueprintId: number, providerId: number): Promise<PfyCatalogVariant[]> {
+    const r = await this.http.get<{ variants: PfyCatalogVariant[] }>(`/v1/catalog/blueprints/${blueprintId}/print_providers/${providerId}/variants.json`, { query: { "show-out-of-stock": 0 } });
+    return r.data.variants ?? [];
+  }
+
+  /** Cheapest documented first-item shipping to the US for these variants, in cents (null when not offered). */
+  async catalogUsShippingCents(blueprintId: number, providerId: number): Promise<number | null> {
+    const r = await this.http.get<{ profiles?: { variant_ids: number[]; first_item: { cost: number }; countries: string[] }[] }>(`/v1/catalog/blueprints/${blueprintId}/print_providers/${providerId}/shipping.json`);
+    const us = (r.data.profiles ?? []).filter((p) => p.countries?.includes("US") || p.countries?.includes("REST_OF_THE_WORLD"));
+    return us.length ? Math.min(...us.map((p) => p.first_item.cost)) : null;
+  }
+
+  /** Uploads artwork to the Printify media library (base64 contents, so no public URL is needed). */
+  async uploadImage(fileName: string, png: Buffer): Promise<{ id: string; width: number; height: number }> {
+    const r = await this.http.post<{ id: string; width: number; height: number }>("/v1/uploads/images.json", { file_name: fileName, contents: png.toString("base64") });
+    return r.data;
+  }
+
+  async createShopProduct(body: PfyCreateProduct): Promise<{ id: string }> {
+    const shop = await this.shop();
+    return (await this.http.post<{ id: string }>(`/v1/shops/${shop}/products.json`, body)).data;
+  }
+
+  /** Shop products carrying a tag (used to find a product created just before an interruption). */
+  async findShopProductByTag(tag: string): Promise<string | null> {
+    const shop = await this.shop();
+    for (let page = 1; page <= 20; page++) {
+      const r = await this.http.get<Page<PfyProduct>>(`/v1/shops/${shop}/products.json`, { query: { page, limit: PAGE_MAX } });
+      const hit = (r.data.data ?? []).find((p) => p.tags?.includes(tag));
+      if (hit) return hit.id;
+      if (page >= (r.data.last_page ?? page)) break;
+    }
+    return null;
+  }
+
+  /** Custom-storefront publishing: start publishing, then report the storefront's own id and address back. */
+  async publishProduct(productId: string): Promise<void> {
+    const shop = await this.shop();
+    await this.http.post(`/v1/shops/${shop}/products/${productId}/publish.json`, { title: true, description: true, images: true, variants: true, tags: true, keyFeatures: true, shipping_template: true }, { idempotent: true });
+  }
+
+  async publishingSucceeded(productId: string, external: { id: string; handle: string }): Promise<void> {
+    const shop = await this.shop();
+    await this.http.post(`/v1/shops/${shop}/products/${productId}/publishing_succeeded.json`, { external }, { idempotent: true });
   }
 
   async cancelOrder(externalOrderId: string): Promise<void> {

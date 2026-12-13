@@ -1493,3 +1493,61 @@ model IssuingCard {
   status       String
   createdAt    DateTime @default(now())
 }
+
+// --- SMASH Originals: brand assets and the branded-product pipeline (src/lib/originals) ---
+
+/// The approved company style. Branded products are made only while styleApprovedAt is set for the current styleVersion.
+model BrandSettings {
+  id              String    @id @default("brand")
+  name            String    @default("SMASH")
+  colors          Json      @default("{}")
+  fonts           String[]
+  slogans         String[]
+  styleVersion    Int       @default(1)
+  styleApprovedAt DateTime?
+  originalsPerDay Int       @default(6) // new branded products created per Chicago day (supplier-side drafts)
+  updatedAt       DateTime  @updatedAt
+}
+
+/// Company artwork (never customer uploads). Bytes are kept so every version stays available for production and past orders.
+model BrandAsset {
+  id           String   @id @default(cuid())
+  key          String // wordmark | mark | upload
+  tone         String // DARK_ON_LIGHT (for light products) | LIGHT_ON_DARK (for dark products) | MONO_BLACK | MONO_WHITE | ORIGINAL
+  format       String // svg | png
+  mime         String
+  widthPx      Int
+  heightPx     Int
+  sha256       String   @unique
+  bytes        Bytes
+  version      Int      @default(1)
+  active       Boolean  @default(true)
+  source       String   @default("generated") // generated | upload
+  supplierRefs Json     @default("{}") // e.g. { "printify": "<upload id>" }
+  createdAt    DateTime @default(now())
+
+  @@index([key, tone, active])
+}
+
+/// One branded product being made at a supplier. Stages are persisted so an interrupted run resumes without duplicates.
+model OriginalsJob {
+  id                String   @id @default(cuid())
+  supplierCode      String
+  target            String // tee | hoodie | mug ...
+  styleVersion      Int
+  blueprintId       Int
+  providerId        Int
+  tone              String
+  assetSha          String
+  title             String
+  stage             String   @default("PLANNED") // PLANNED | UPLOADED | CREATED | PUBLISHED | IMPORTED | FAILED
+  externalProductId String?
+  productId         String?
+  attempts          Int      @default(0)
+  lastError         String?
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  @@unique([supplierCode, target, styleVersion, tone])
+  @@index([stage])
+}

@@ -6,7 +6,8 @@ import { NextResponse, type NextRequest } from "next/server";
  * Machine endpoints stay reachable because they have their own protection: cron (bearer CRON_SECRET), Stripe and
  * email webhooks (signatures), health checks (no data).
  */
-const OPEN_PATHS = [/^\/api\/health$/, /^\/api\/ready$/, /^\/api\/cron$/, /^\/api\/stripe\/webhook$/, /^\/api\/email\/webhooks\//];
+// /brand/asset/<sha256>.<png|svg>: company artwork only, so print suppliers can fetch production files from a private preview.
+const OPEN_PATHS = [/^\/brand\/asset\/[a-f0-9]{64}\.(png|svg)$/, /^\/api\/health$/, /^\/api\/ready$/, /^\/api\/cron$/, /^\/api\/stripe\/webhook$/, /^\/api\/email\/webhooks\//];
 
 function safeEqual(a: string, b: string): boolean {
   let diff = a.length ^ b.length;
