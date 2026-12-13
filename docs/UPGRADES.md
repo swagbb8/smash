@@ -32,7 +32,8 @@ GitHub's "Catalogue import" (import.yml) needs the repo secrets DATABASE_URL + C
 GitHub secrets API (403, policy: do not retry), and typing keys into web forms is not allowed, so Ash adds them himself
 (asked Dec 12). Until a run shows success (`gh run list -R swagbb8/smash --workflow import.yml -L 1`), each daily run does
 the import here with the same script, which walks CJ's real category tree (569 categories, least recently visited first):
-`set -a; . ./.env.neon; . ./.env.preview-secrets; set +a; DATABASE_URL="$DATABASE_URL_UNPOOLED" NEON_WS=1 IMPORT_BUDGET_MIN=9 STORE_MODE=production timeout 590 npx tsx scripts/actions-import.ts`
+`set -a; . ./.env.neon; . ./.env.preview-secrets; set +a; DATABASE_URL="$DATABASE_URL_UNPOOLED" NEON_WS=1 NODE_OPTIONS=--require=./scripts/lib/neon-ws-preload.cjs IMPORT_BUDGET_MIN=8 STORE_MODE=production timeout 590 npx tsx scripts/actions-import.ts`
+(it now also runs stock/price sync and recalls at the end; see docs/AUDIT.md)
 (about 160 new products per 8 minutes; run it 2 or 3 times per day while points last). Note: import-supplier-ws.ts KEYWORDS
 are split by "|", not commas. For a specific gap use "category:<CJ id>" keywords (ids from GET /product/getCategory).
 

@@ -379,6 +379,10 @@ export async function payDueSupplierOrders(db: PrismaClient, adapters: Map<strin
   for (const so of await dueRows(db, now)) {
     const a = adapters.get(so.supplier.code);
     if (!a?.payOrder || !a.getOrderStatus) { out.push({ supplierOrderId: so.id, outcome: "SKIPPED", note: "supplier cannot be paid automatically" }); continue; }
+    if ((so.paymentStatus === "UNPAID" || so.paymentStatus === "AWAITING_FUNDS") && (await import("../payments/disputes").then((m) => m.hasOpenDispute(db, so.orderId)))) {
+      out.push({ supplierOrderId: so.id, outcome: "SKIPPED", note: "chargeback open on the customer order; not paying the supplier" });
+      continue;
+    }
     if (settings.cjPaymentPath === "CJ_AUTO_PAY" && so.supplier.code === "cj" && a.addToCart && (so.paymentStatus === "UNPAID" || so.paymentStatus === "AWAITING_FUNDS" || so.paymentStatus === "SUPPLIER_AUTOPAY")) {
       out.push(await viaSupplierAutopay(db, a, so, settings, now));
       continue;
