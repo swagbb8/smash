@@ -41,7 +41,23 @@ All 8 projects fill every required slot at their default budget (checked Dec 12 
 - Never publish a preview to production to get around the limit. The real launch goes on a host that allows a live store for free (plan: Google Cloud Run free tier), set up with Ash.
 - On the Free plan Netlify pauses every site on the team once credits run out, so keep preview traffic light.
 
+## SMASH Originals and the app (Ash's Dec 12 brief; permanent tasks, keep marketplace growth going alongside)
+Built: brand library + /admin/branding (original wordmark/mark, upload with background removal, whole-style approval),
+public artwork at /brand/asset/<sha>.<png|svg>, Printify pipeline src/lib/originals/pipeline.ts (tee, hoodie, mug, sticker,
+tote; light/dark logo by product colour; US provider first; resumable stages; daily allowance). Waiting on: Ash's Printify
+account + API token (pasted in Admin, Connections; Printify needs a store of type "API"/custom integration) and his style
+approval. Then: run "Make branded products now", check real mockups and costs, add the SMASH Originals header chip.
+- [ ] Printful: File Library upload by URL (/brand/asset works now), sync products, inside labels/packing inserts (check cost)
+- [ ] CJ private label: product/individualization/add and packaging/connection/create from the CJ docs (no-MOQ only)
+- [ ] Prodigi: posters/wall art from the same artwork (sandbox first)
+- [ ] Design engine: original collection designs (gym, auto, gaming, fishing, camping, pets, minimalist), demand-led, daily cap, no AI cost by default
+- [ ] SMASH Custom: customer text/image personalization editor, private customer uploads (separate from company art), saved with the order
+- [ ] Unpublish Originals that become unavailable/unprofitable (sync already does this for Printify listings; verify)
+- [ ] Mobile app: apps/mobile (Expo Router, TypeScript) on versioned /api/v1 endpoints (catalog, search, product, cart, checkout via Stripe Checkout in a browser, orders, tracking, saved projects), OpenAPI spec, push notifications; owner dashboard; no secrets in the app; EAS builds only with Ash (developer memberships cost money)
+- [ ] Gooten, Gelato, Apliiq, CustomCat, Spreadconnect, Teelaunch: check API access, MOQ, billing; build the best two
+
 ## Done
+- 2026-12-12 SMASH Originals foundation: brand library and branding studio, safe logo uploads, public artwork URLs (site stays private), Printify product-creation methods and a resumable pipeline (10 tests with a fake Printify: approval gate, US provider choice, one upload per logo, no duplicates after a failed create, daily allowance); Neon migrated and seeded
 - 2026-12-12 Smart Cart on the cart page: cheaper look-alikes and cheaper items of the same type (Build Mode type names), faster look-alikes (3+ days sooner, at most 10% more), duplicates, and the missing pieces of a project the cart is building; one-tap swap when neither item has options, "swap all" only for near-identical items, re-checked on the server; ships-from-N-suppliers note; 8 tests (pure rules plus a real cart in the test database); live check on a temporary cart found a yoga mat $130 cheaper and a missing band for a home gym
 - 2026-12-12 Nightly import walks CJ's category tree (one getCategory request) instead of text searches; never-sold categories (adult, food, supplements, weapons) skipped; NEON_WS=1 lets the same script run from the workspace; import.yml ends quietly with a note until the secrets exist (it had failed and emailed every night); verified live: 161 new products in 8 minutes; plus targeted category imports for fishing, camping, car care, yoga (about 250 more), and every Build Mode project now fills completely
 - 2026-12-12 Build Mode (/build): 8 projects (gaming setup, fishing kit, puppy starter, car detailing, home gym, bedroom makeover, home office, camping for two) filled from the live catalogue by fixed rules (budget shares by weight, required first, optional while money remains, upgrades with leftovers, swaps kept, no product used twice, missing items reported, never invented); shipping from the checkout calculation; add all or one at a time; budget and swaps live in the link, so projects save and share by URL; "Build" chip in the header. Live fill on Neon: home office 8/8, gaming 6/8, puppy 7/8, bedroom 6/7, home gym 5/8, detailing 5/7, camping 2/7, fishing 1/7
