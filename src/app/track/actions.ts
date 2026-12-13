@@ -42,7 +42,7 @@ export async function requestCancellationAction(_prev: ActionState, formData: Fo
   if (policy.autoCancelBeforeShipment && !r.existing) {
     // Carried out right away; if a supplier cannot be cancelled by API the request is flagged for the owner instead.
     await refreshStoredIntegrations();
-    await processCancellation(db, r.id, { adapters: await getActiveAdapters(), mode: stripeMode(), gateway: () => getStripe() as never });
+    await processCancellation(db, r.id, { adapters: await getActiveAdapters(), mode: stripeMode(), gateway: () => getStripe({ allowLive: process.env.ALLOW_LIVE_STRIPE === "true" }) as never });
   }
   return { ok: true, message: "Your cancellation request is in. Look up your order again to see where it stands." };
 }

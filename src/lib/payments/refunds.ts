@@ -56,7 +56,9 @@ export interface IssueRefundResult {
  * The customer-visible status moves only after Stripe confirms.
  */
 export async function issueRefund(db: PrismaClient, input: IssueRefundInput): Promise<IssueRefundResult> {
-  if (input.mode !== "test") throw new RefundError("refunds are only enabled in Stripe test mode in this build");
+  // Live refunds need the same owner authorisation as live checkout (ALLOW_LIVE_STRIPE=true on the host).
+  if (input.mode === "live" && process.env.ALLOW_LIVE_STRIPE !== "true") throw new RefundError("refunds are only enabled in Stripe test mode until live payments are authorised");
+  if (input.mode !== "test" && input.mode !== "live") throw new RefundError("Stripe is not configured");
   if (!Number.isInteger(input.amountCents) || input.amountCents <= 0) throw new RefundError("amount must be a positive number of cents");
 
   const order = await db.order.findUnique({ where: { id: input.orderId } });

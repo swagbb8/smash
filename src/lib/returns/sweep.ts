@@ -12,7 +12,7 @@ import { reprocessFailedCJEvents } from "../supplier/cj/webhook";
 export async function runReturnsSweep(db: PrismaClient, adapters: Map<string, SupplierAdapter>) {
   await (await import("../ops/stored-config")).refreshStoredIntegrations();
   const mode = stripeMode();
-  const gateway = () => getStripe() as never;
+  const gateway = () => getStripe({ allowLive: process.env.ALLOW_LIVE_STRIPE === "true" }) as never;
   const isolate = <T>(label: string, p: Promise<T>) => p.catch((e) => ({ error: `${label}: ${(e as Error).message}` }));
   const cj = await isolate("cj", reprocessFailedCJEvents(db));
   const refunds = await isolate("refunds", reconcilePendingRefunds(db, { mode, gateway }));

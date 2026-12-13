@@ -150,7 +150,7 @@ export async function refundAction(formData: FormData) {
   let msg: string;
   try {
     await refreshStoredIntegrations();
-    const r = await issueRefund(db, { orderId, amountCents, reason, mode: stripeMode(), gateway: () => getStripe() });
+    const r = await issueRefund(db, { orderId, amountCents, reason, mode: stripeMode(), gateway: () => getStripe({ allowLive: process.env.ALLOW_LIVE_STRIPE === "true" }) });
     msg = `refund recorded; order is now ${r.orderStatus.replace(/_/g, " ").toLowerCase()}, $${(r.remainingCents / 100).toFixed(2)} still refundable`;
   } catch (e) {
     if (!(e instanceof RefundError)) throw e;

@@ -98,6 +98,16 @@ describe("refunds: partial and full, with the paid total as the limit", () => {
 });
 
 describe("refunds: when a refund must not reach Stripe", () => {
+  it("allows a live refund once the owner has authorised live payments", async () => {
+    const o = await order("SHIPPED");
+    const f = fakeStripe();
+    process.env.ALLOW_LIVE_STRIPE = "true";
+    try {
+      const r = await issueRefund(db, base(o, { mode: "live", gateway: () => f.gateway }));
+      expect(r.refundedCents).toBeGreaterThan(0);
+    } finally { delete process.env.ALLOW_LIVE_STRIPE; }
+  });
+
   it("refuses in live mode and never builds the live client", async () => {
     const o = await order("SHIPPED");
     const factory = vi.fn(() => fakeStripe().gateway);

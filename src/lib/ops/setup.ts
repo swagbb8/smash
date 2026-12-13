@@ -32,7 +32,8 @@ export function validateIdentity(i: Partial<Identity>): Identity {
   if (!out.legalName) throw new Error("Legal business name is required");
   if (!out.brandName) throw new Error("Store name is required");
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(out.supportEmail)) throw new Error("A valid support email is required");
-  if (out.address.length < 10) throw new Error("A business mailing address is required (it appears on receipts and policies)");
+  // A mailing address is optional: it is not shown on the site, and transactional receipts do not require one.
+  if (out.address && out.address.length < 10) throw new Error("Enter the full mailing address, or leave it empty");
   if (out.supportEmail.endsWith("@example.com")) throw new Error("support@example.com is the placeholder; use a real address");
   return out;
 }

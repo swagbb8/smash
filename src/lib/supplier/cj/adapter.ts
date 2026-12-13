@@ -225,12 +225,20 @@ export class CJAdapter implements SupplierAdapter {
   async getTracking(externalOrderId: string): Promise<SupplierTracking | null> {
     const v = await this.getOrderStatus(externalOrderId);
     if (!v) return null;
-    const status = v.status === "DELIVERED" ? "DELIVERED" : v.status === "SHIPPED" ? "SHIPPED" : v.status === "CANCELLED" ? "CANCELLED" : "PENDING";
+    const status = v.status === "DELIVERED" ? "DELIVERED" : v.status === "SHIPPED" ? "SHIPPED" : v.status === "CANCELLED" || v.status === "TRASH" ? "CANCELLED" : "PENDING";
     return { externalOrderId, status, trackingNumber: v.trackingNumber ?? undefined, carrier: v.carrier ?? undefined } as SupplierTracking;
   }
 
-  async cancelOrder(_externalOrderId: string): Promise<void> {
-    throw new SupplierError("CJ cancel endpoint not yet verified against docs", "cj", false);
+  /**
+   * DELETE /shopping/order/deleteOrder?orderId= (CJ docs, Shopping 1.8). CJ allows it only while the order is CREATED or
+   * IN_CART, that is, before it is paid; a paid order has to be cancelled with CJ support instead.
+   */
+  async cancelOrder(externalOrderId: string): Promise<void> {
+    try {
+      await this.client.del<string>(`/shopping/order/deleteOrder?${new URLSearchParams({ orderId: externalOrderId })}`);
+    } catch (e) {
+      throw new SupplierError(`CJ would not delete order ${externalOrderId} (only unpaid orders can be deleted): ${(e as Error).message}`, "cj", false);
+    }
   }
 }
 

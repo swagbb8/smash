@@ -22,6 +22,9 @@ export async function POST(req: Request) {
   if (!isSameOrigin(req)) return NextResponse.json({ error: "Request refused." }, { status: 403 });
   try {
     const controls = await getControls();
+    // Keys saved in the setup wizard live in the database: load them before the gate, or the first checkout on a fresh
+    // server instance is refused as "Stripe is not configured" (found by the local test purchase, Dec 12).
+    await refreshStoredIntegrations();
     assertCheckoutAllowed(controls);
     const vid = await visitorId();
     const cart = await getCartLines(vid);
@@ -91,7 +94,7 @@ export async function POST(req: Request) {
   } catch (e) {
     if (e instanceof CustomerFacingError) return NextResponse.json({ error: e.message }, { status: 400 });
     // Gate messages, Prisma and Stripe errors can name internal state or schema: log the class only and answer generically.
-    console.error("checkout failed:", (e as Error).name, (e as { code?: string }).code ?? "");
+    console.error("checkout failed:", (e as Error).name, (e as { code?: string }).code ?? "", (e as Error).message?.slice(0, 200));
     return NextResponse.json({ error: "Checkout is unavailable right now. Please try again later." }, { status: 500 });
   }
 }

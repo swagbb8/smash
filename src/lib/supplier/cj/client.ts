@@ -178,4 +178,8 @@ export class CJClient {
   post<T>(path: string, payload: unknown): Promise<CJEnvelope<T>> {
     return this.rawRequest<T>(path, { method: "POST", body: JSON.stringify(payload) });
   }
+
+  del<T>(path: string): Promise<CJEnvelope<T>> {
+    return this.rawRequest<T>(path, { method: "DELETE" });
+  }
 }

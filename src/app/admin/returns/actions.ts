@@ -18,7 +18,7 @@ import { addNote, assignTicket, replyToTicket, setTicketStatus } from "@/lib/sup
 const str = (f: FormData, k: string) => String(f.get(k) ?? "");
 const cents = (f: FormData, k: string) => Math.round(Number(str(f, k) || "0") * 100);
 const back = (path: string, msg: string): never => redirect(`${path}?msg=${encodeURIComponent(msg)}`);
-const stripeDeps = () => ({ mode: stripeMode(), gateway: () => getStripe() as never });
+const stripeDeps = () => ({ mode: stripeMode(), gateway: () => getStripe({ allowLive: process.env.ALLOW_LIVE_STRIPE === "true" }) as never });
 const audit = (action: string, detail: object) => db.auditLog.create({ data: { actor: "owner", action, detail } }).catch(() => {});
 
 // ---------- shipping and tax ----------
