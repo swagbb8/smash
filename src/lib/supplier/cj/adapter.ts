@@ -12,6 +12,9 @@ import type {
 import { SupplierError } from "../types";
 import { CJClient } from "./client";
 
+/** CJ error code for a product taken off sale ("Product has been removed from shelves"). */
+export const CJ_PRODUCT_REMOVED = 1602002;
+
 /**
  * CJdropshipping adapter.
  *
@@ -82,6 +85,8 @@ export class CJAdapter implements SupplierAdapter {
   }
 
   async getProduct(externalId: string): Promise<SupplierProductDetail | null> {
+    // CJ answers 1602002 ("Product has been removed from shelves") for a delisted product: that is "no longer
+    // available" (stock sync unpublishes it), not a transient error that leaves it on sale.
     const res = await this.client.get<{
       pid: string;
       productNameEn: string;
@@ -98,7 +103,12 @@ export class CJAdapter implements SupplierAdapter {
         inventories?: Array<{ totalInventory?: number }> | null;
         inventoryNum?: number | null;
       }>;
-    } | null>(`/product/query?${new URLSearchParams({ pid: externalId, ...(this.countryCode ? { countryCode: this.countryCode } : {}) })}`);
+    } | null>(`/product/query?${new URLSearchParams({ pid: externalId, ...(this.countryCode ? { countryCode: this.countryCode } : {}) })}`)
+      .catch((e: unknown) => {
+        if (e instanceof SupplierError && e.supplierCode === CJ_PRODUCT_REMOVED) return null;
+        throw e;
+      });
+    if (!res) return null;
     const p = res.data;
     if (!p) return null;
     const stockOf = (v: { inventories?: Array<{ totalInventory?: number }> | null; inventoryNum?: number | null }) =>

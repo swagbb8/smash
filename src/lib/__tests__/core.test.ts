@@ -102,6 +102,14 @@ describe("CJClient auth + throttle", () => {
     await expect(client.post("/logistic/freightCalculate", {})).rejects.toMatchObject({ retryable: false });
   });
 
+  it("treats a product CJ removed from shelves (1602002) as no longer available, so sync unpublishes it", async () => {
+    const fetchImpl = async (url: string) =>
+      url.includes("getAccessToken")
+        ? jsonRes({ code: 200, result: true, data: { accessToken: "A", refreshToken: "R", accessTokenExpiryDate: new Date(Date.now() + 1e9).toISOString() } })
+        : jsonRes({ code: 1602002, result: false, message: "Product has been removed from shelves, pid:x", data: null });
+    await expect(new CJAdapter(new CJClient({ apiKey: "k", fetchImpl, sleep: async () => {} })).getProduct("x")).resolves.toBeNull();
+  });
+
   it("marks HTTP 429 as retryable", async () => {
     const fetchImpl = async (url: string) =>
       url.includes("getAccessToken")
