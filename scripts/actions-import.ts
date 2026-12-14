@@ -86,7 +86,10 @@ async function main() {
   // everywhere else), because they do not fit the web host's short cron requests.
   const { runManagedJob } = await import("../src/lib/automation/scheduler");
   const owner = `actions-${process.env.GITHUB_RUN_ID ?? "local"}`;
-  for (const job of ["sync", "recalls"] as const) {
+  // IMPORT_JOBS picks which managed jobs run after the import (default both). Short local slices use IMPORT_JOBS=sync,
+  // because a full recall check takes about 9 minutes and would be cut off by the slice's own timeout.
+  const wanted = (process.env.IMPORT_JOBS ?? "sync,recalls").split(",").map((j) => j.trim()).filter((j): j is "sync" | "recalls" => j === "sync" || j === "recalls");
+  for (const job of wanted) {
     const left = Math.max(60_000, deadline - Date.now());
     const r = await runManagedJob(job, { owner, trigger: "worker", db, syncBudgetMs: Math.max(60_000, left - 30_000) }).catch((e: Error) => ({ error: e.message }));
     console.log(JSON.stringify({ job, result: r }).slice(0, 400));

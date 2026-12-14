@@ -269,6 +269,16 @@ describe("cron endpoint auth", () => {
     const again = await (await cronGet(req(`Bearer ${good}`, "http://localhost/api/cron?mode=due", "GET"))).json();
     expect(again.out).toEqual([]); // everything ran a moment ago, so nothing is due
   });
+
+  it("never starts the long jobs (discover, sync, recalls) from a short cron request unless allowed", async () => {
+    process.env.CRON_SECRET = good;
+    await db.jobRun.deleteMany();
+    await db.jobState.deleteMany();
+    const out = (await (await cronPost(req(`Bearer ${good}`, "http://localhost/api/cron?mode=due"))).json()).out as { job: string }[];
+    const ran = new Set(out.map((o) => o.job));
+    for (const long of ["discover", "sync", "recalls"]) expect(ran.has(long)).toBe(false);
+    expect(ran.has("watchdog")).toBe(true);
+  });
 });
 
 /** Adapter with N products, counting the pages it is asked for. */
