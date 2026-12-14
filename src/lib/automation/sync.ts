@@ -11,7 +11,10 @@ export interface SyncReport {
   supplier: string;
   checked: number;
   unpublished: number;
+  /** Listings whose supplier cost changed (selling prices then follow through the reprice job and its safety limits). */
   repriced: number;
+  /** Listings checked and still sellable with no cost change. */
+  unchanged?: number;
   /** Listings whose product is held, blocked or quarantined by compliance (not an error; the product is just not sellable). */
   held?: number;
   errors: string[];
@@ -105,6 +108,7 @@ async function syncBatch(db: PrismaClient, adapter: SupplierAdapter, policy: Pri
         maxDeliveryDays: policy.maxDeliveryDays,
         deliveryMaxDays: l.deliveryDaysMax ?? undefined,
       });
+      const costChanged = Number.isFinite(cheapestCost) && cheapestCost !== l.costCents;
       await db.supplierListing.update({
         where: { id: l.id },
         data: { costCents: Number.isFinite(cheapestCost) ? cheapestCost : l.costCents, lastCheckedAt: touch() },
@@ -123,8 +127,10 @@ async function syncBatch(db: PrismaClient, adapter: SupplierAdapter, policy: Pri
           // One alert per supplier per day (its count grows), so a bad price change never means hundreds of emails.
           await raiseOwnerAlert(db, { kind: "product.hidden", dedupeKey: `product.hidden:${adapter.code}:${new Date().toISOString().slice(0, 10)}`, subject: `Products hidden as unprofitable (${adapter.code})`, message: `Products from ${adapter.code} were hidden automatically because they would lose money. Latest: ${l.product.title}.` });
         }
-      } else {
+      } else if (costChanged) {
         report.repriced++;
+      } else {
+        report.unchanged = (report.unchanged ?? 0) + 1;
       }
     } catch (e) {
       if (e instanceof RateBudgetError) {

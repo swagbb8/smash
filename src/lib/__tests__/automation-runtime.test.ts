@@ -358,6 +358,9 @@ describe("discovery cursor", () => {
     const full = await syncSupplierInventory(db, a, undefined, { batchSize: 10 });
     expect(full.checked).toBe(30);
     expect(full.errors).toEqual([]);
+    // Nothing changed at the supplier, so nothing counts as repriced (it used to count every sellable listing).
+    expect(full.repriced).toBe(0);
+    expect((full.unchanged ?? 0) + (full.held ?? 0) + full.unpublished).toBe(30);
   });
 });
 
