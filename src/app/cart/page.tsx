@@ -2,7 +2,7 @@ import { fulfillmentDelayNotice } from "@/lib/finance/business-funds";
 import Link from "next/link";
 import { readVisitorId as visitorId } from "@/lib/visitor";
 import { getCartLines } from "@/lib/storefront/cart";
-import { money } from "@/lib/format";
+import { money, shortOptionLabel } from "@/lib/format";
 import { db } from "@/lib/db";
 import { getPricingPolicy } from "@/lib/commerce/policy";
 import { prepareCheckout, type PreparedCheckout } from "@/lib/payments/checkout";
@@ -91,7 +91,7 @@ export default async function CartPage({ searchParams }: { searchParams: Promise
                   <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0">
                       <Link href={`/product/${l.slug}`} className="font-semibold leading-snug hover:underline">{l.title}</Link>
-                      <p className="text-sm text-neutral-700">{l.optionLabel}</p>
+                      <p className="text-sm text-neutral-700">{shortOptionLabel(l.title, l.optionLabel)}</p>
                       <p className="text-sm text-neutral-700">{money(l.unitPriceCents)} each</p>
                     </div>
                     <p className="shrink-0 font-bold text-neutral-900">{money(l.unitPriceCents * l.quantity)}</p>

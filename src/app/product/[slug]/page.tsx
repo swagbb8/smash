@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { db } from "@/lib/db";
-import { money } from "@/lib/format";
+import { money, shortOptionLabel } from "@/lib/format";
 import { currentCustomer } from "@/lib/accounts/session";
 import { sellableProductWhere } from "@/lib/storefront/visibility";
 import { readRecentSlugs } from "@/lib/storefront/recent-server";
@@ -150,7 +150,7 @@ export default async function ProductPage({ params, searchParams }: { params: Pr
                       <label key={v.id} className="cursor-pointer">
                         <input type="radio" name="variantId" value={v.id} defaultChecked={i === 0} className="peer sr-only" />
                         <span className="inline-flex min-h-11 items-center gap-2 rounded-full px-4 text-sm font-semibold text-ink ring-2 ring-inset ring-line transition hover:ring-ink/40 peer-checked:bg-ink peer-checked:text-white peer-checked:ring-ink peer-focus-visible:outline peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-cobalt">
-                          {v.optionLabel}{pricesDiffer ? <span className="font-normal opacity-75">{money(v.priceCents)}</span> : null}
+                          {shortOptionLabel(product.title, v.optionLabel)}{pricesDiffer ? <span className="font-normal opacity-75">{money(v.priceCents)}</span> : null}
                         </span>
                       </label>
                     ))}
@@ -161,7 +161,7 @@ export default async function ProductPage({ params, searchParams }: { params: Pr
                   Option
                   <select name="variantId" className="mt-2 h-12 w-full rounded-xl border-2 border-line bg-white px-3 text-base font-normal">
                     {product.variants.map((v) => (
-                      <option key={v.id} value={v.id}>{v.optionLabel}, {money(v.priceCents)}</option>
+                      <option key={v.id} value={v.id}>{shortOptionLabel(product.title, v.optionLabel)}, {money(v.priceCents)}</option>
                     ))}
                   </select>
                 </label>
@@ -207,7 +207,7 @@ export default async function ProductPage({ params, searchParams }: { params: Pr
               {sp.subscribed ? <p className="rounded-lg bg-green-50 p-3 text-sm text-green-900">Subscription saved. Manage it in your account.</p> : null}
               {customer ? (
                 <>
-                  <SubscribeForm slug={product.slug} variants={product.variants.map((v) => ({ id: v.id, optionLabel: v.optionLabel, priceCents: v.priceCents }))} />
+                  <SubscribeForm slug={product.slug} variants={product.variants.map((v) => ({ id: v.id, optionLabel: shortOptionLabel(product.title, v.optionLabel), priceCents: v.priceCents }))} />
                   <p className="text-xs text-neutral-700">Renewals are not charged yet: live subscription billing needs the store owner&apos;s approval.</p>
                 </>
               ) : (

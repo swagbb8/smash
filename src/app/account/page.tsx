@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { db } from "@/lib/db";
-import { money } from "@/lib/format";
+import { money, shortOptionLabel } from "@/lib/format";
 import { currentCustomer } from "@/lib/accounts/session";
 import { listSubscriptions } from "@/lib/subscriptions/service";
 import { readVisitorId } from "@/lib/visitor";
@@ -84,7 +84,7 @@ export default async function AccountPage({ searchParams }: { searchParams: Prom
             {subscriptions.map((s) => (
               <li key={s.id} className="flex flex-wrap items-start justify-between gap-3 rounded-xl border p-4 text-sm">
                 <div className="space-y-1">
-                  <p className="font-semibold">{s.variant.product.title} <span className="font-normal text-neutral-500">({s.variant.optionLabel})</span></p>
+                  <p className="font-semibold">{s.variant.product.title} <span className="font-normal text-neutral-500">({shortOptionLabel(s.variant.product.title, s.variant.optionLabel)})</span></p>
                   <p className="text-neutral-600">Every {s.interval} days · {money(s.priceCents)} per cycle · {STATUS_LABEL[s.status] ?? s.status}</p>
                   {s.status === "ACTIVE" ? <p className="text-xs text-neutral-500">Next cycle: {s.nextRunAt.toLocaleDateString("en-US")}</p> : null}
                 </div>
