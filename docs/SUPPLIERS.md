@@ -23,3 +23,11 @@ Sources: eprolo.com/best-free-dropshipping-suppliers-no-monthly-fees; positionis
 positioniseverything.net/tools/hypersku; ecommerceparadise.com/free-dropshipping-suppliers;
 openservice/AliExpress dropshipping API notes (anythingmcp.com/marketplace/aliexpress-dropshipping, zuplo.com);
 ecommerce-platforms.com (Gelato plans); smolder.substack.com (Gooten, Spreadconnect fees); printify.com/blog.
+
+## Energy drinks (checked 14 Dec 2026): not viable by dropshipping
+- No free dropship source for brand-name energy drinks found. Faire listings are wholesale cases with $50-$150 order
+  minimums (inventory bought up front). Doba has a few US-shipped energy products but Doba is a paid subscription.
+- Big-box retail undercuts us: Walmart sells Celsius 12-packs around $18-$20; a 12-pack ships at about 10 lb, so
+  shipping alone would erase the margin.
+- Better fit: drink accessories (shakers, can coolers, insulated cans/bottles) that ship light and need no food-safety
+  approval. Drinks, foods and supplements stay held.
