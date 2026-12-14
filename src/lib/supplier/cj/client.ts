@@ -130,7 +130,7 @@ export class CJClient {
     }
     if (!body || typeof body !== "object") throw new SupplierError(`CJ returned an empty response on ${path}`, "cj", true);
     if (body.result === false || body.code !== 200) {
-      throw new SupplierError(`CJ error ${body.code} on ${path}: ${body.message ?? "unknown"}`, "cj", false);
+      throw new SupplierError(`CJ error ${body.code} on ${path}: ${body.message ?? "unknown"}`, "cj", false, typeof body.code === "number" ? body.code : Number(body.code) || undefined);
     }
     return body;
   }

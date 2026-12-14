@@ -143,6 +143,10 @@ async function apply(db: PrismaClient, event: Stripe.Event, deps: StripeEventDep
     const d = await handleIssuingAuthorizationRequest(db, getStripe({ allowLive: !!controls?.liveCheckoutEnabled }) as never, event.data.object as never);
     return { status: "PROCESSED", detail: `${d.approve ? "approved" : "declined"}: ${d.reason}` };
   }
+  if (event.type === "charge.dispute.created" || event.type === "charge.dispute.closed") {
+    const { handleDispute } = await import("./disputes");
+    return handleDispute(db, event.type, event.data.object as Stripe.Dispute);
+  }
   if (event.type === "charge.succeeded") {
     // Replaces the estimated card fee with Stripe's actual fee, only when the event carries it.
     const charge = event.data.object as Stripe.Charge;

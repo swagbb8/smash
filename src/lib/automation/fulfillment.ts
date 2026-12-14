@@ -185,6 +185,11 @@ export async function submitOrderToSuppliers(
     include: { items: { include: { variant: true } } },
   });
   if (!SUBMITTABLE.includes(order.status)) return [{ supplierCode: "-", outcome: "SKIPPED", reason: `order status ${order.status}` }];
+  // Never spend supplier money on an order whose payment is being disputed (the owner can still send it by hand).
+  if (!opts.manual && order.status !== "SUBMITTED_TO_SUPPLIER") {
+    const { hasOpenDispute } = await import("../payments/disputes");
+    if (await hasOpenDispute(db, order.id)) return [{ supplierCode: "-", outcome: "SKIPPED", reason: "chargeback open on this order" }];
+  }
 
   // Compliance guard: never send a recalled, blocked or held product to a supplier. Orders not yet submitted are held for the owner.
   if (order.status !== "SUBMITTED_TO_SUPPLIER") {

@@ -7,12 +7,15 @@ Ground rules for every run: preview only (never remove the password or go public
 new paid services, SMASH Drink Lab stays deferred, foods/drinks/supplements stay held until labels are reviewed.
 
 ## LAUNCH MODE (Ash, Dec 12 9pm): no new features until SMASH is public and taking orders
+Daily runs: work on the `launch-hardening` branch (draft PR #1), not main; no new features. Each run: stock/price sync
+(the catalogue loses about half of what it checks to CJ removals), then the next launch item: per-supplier terms, returns
+and fees table (P2), reliability and mobile fixes (P4). Stripe: the saved key is a TEST key for the "SMASH sandbox"; no live key saved yet (checked hourly).
 Verified Dec 12 (local copy of the store, Stripe TEST mode): cart > Stripe Checkout (test card) > signed payment event >
 order PAID > real CJ order created unpaid (SD2612130455480659200, $5.60) > deleted at CJ; stripe-test-verify passed (payment,
 refund, session expiry, ledger matches Stripe). Saved on Neon: identity (support Ashtonauto07@gmail.com, no address shown),
 shipping rule supplier_quote, caps $100/day $60/order. Waiting on Ash (checklist sent): Stripe activation + live key in
 /admin/setup; hosting (Netlify Personal $9/mo on mockingstreak109@gmail.com, or free on Dec 27); a business account for paying CJ
-(Mercury) since he will not prefund; Illinois sales tax registration; policies reviewed. When hosting exists: set
+(Novo or Bluevine; Mercury needs an EIN) since he will not prefund; Illinois sales tax registration; policies reviewed. When hosting exists: set
 NEXT_PUBLIC_SITE_URL to the public URL BEFORE building (it is baked in at build), remove PREVIEW_PASSWORD for production,
 ALLOW_LIVE_STRIPE=true only after his live key + tick, then a real small purchase with his OK.
 
@@ -32,7 +35,8 @@ GitHub's "Catalogue import" (import.yml) needs the repo secrets DATABASE_URL + C
 GitHub secrets API (403, policy: do not retry), and typing keys into web forms is not allowed, so Ash adds them himself
 (asked Dec 12). Until a run shows success (`gh run list -R swagbb8/smash --workflow import.yml -L 1`), each daily run does
 the import here with the same script, which walks CJ's real category tree (569 categories, least recently visited first):
-`set -a; . ./.env.neon; . ./.env.preview-secrets; set +a; DATABASE_URL="$DATABASE_URL_UNPOOLED" NEON_WS=1 IMPORT_BUDGET_MIN=9 STORE_MODE=production timeout 590 npx tsx scripts/actions-import.ts`
+`set -a; . ./.env.neon; . ./.env.preview-secrets; set +a; DATABASE_URL="$DATABASE_URL_UNPOOLED" NEON_WS=1 NODE_OPTIONS=--require=./scripts/lib/neon-ws-preload.cjs IMPORT_BUDGET_MIN=8 STORE_MODE=production timeout 590 npx tsx scripts/actions-import.ts`
+(it now also runs stock/price sync and recalls at the end; see docs/AUDIT.md)
 (about 160 new products per 8 minutes; run it 2 or 3 times per day while points last). Note: import-supplier-ws.ts KEYWORDS
 are split by "|", not commas. For a specific gap use "category:<CJ id>" keywords (ids from GET /product/getCategory).
 

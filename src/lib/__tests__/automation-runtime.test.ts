@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { PrismaClient } from "@prisma/client";
 import {
   acquireLease, backoffDelayMs, dueJobs, finishRun, heartbeat, JOB_POLICIES, policyFor, recoverStaleLeases,
@@ -269,6 +269,16 @@ describe("cron endpoint auth", () => {
     const again = await (await cronGet(req(`Bearer ${good}`, "http://localhost/api/cron?mode=due", "GET"))).json();
     expect(again.out).toEqual([]); // everything ran a moment ago, so nothing is due
   });
+
+  it("never starts the long jobs (discover, sync, recalls) from a short cron request unless allowed", async () => {
+    process.env.CRON_SECRET = good;
+    await db.jobRun.deleteMany();
+    await db.jobState.deleteMany();
+    const out = (await (await cronPost(req(`Bearer ${good}`, "http://localhost/api/cron?mode=due"))).json()).out as { job: string }[];
+    const ran = new Set(out.map((o) => o.job));
+    for (const long of ["discover", "sync", "recalls"]) expect(ran.has(long)).toBe(false);
+    expect(ran.has("watchdog")).toBe(true);
+  });
 });
 
 /** Adapter with N products, counting the pages it is asked for. */
@@ -348,6 +358,23 @@ describe("discovery cursor", () => {
     const full = await syncSupplierInventory(db, a, undefined, { batchSize: 10 });
     expect(full.checked).toBe(30);
     expect(full.errors).toEqual([]);
+    // Nothing changed at the supplier, so nothing counts as repriced (it used to count every sellable listing).
+    expect(full.repriced).toBe(0);
+    expect((full.unchanged ?? 0) + (full.held ?? 0) + full.unpublished).toBe(30);
+  });
+
+  it("sync stops inside a batch once its deadline passes, leaving the rest for the next run", async () => {
+    const a = pagedAdapter(30);
+    await importFromSupplier(db, a, { pageSize: 50 });
+    const deadline = Date.now() + 60_000;
+    let calls = 0;
+    const realNow = Date.now.bind(Date);
+    const slow = { ...a, code: a.code, getProduct: async (id: string) => { if (++calls === 5) vi.spyOn(Date, "now").mockImplementation(() => realNow() + 120_000); return a.getProduct(id); } } as typeof a;
+    try {
+      const r = await syncSupplierInventory(db, slow, undefined, { batchSize: 200, deadline });
+      expect(r.checked).toBe(5);
+      expect(r.errors.some((e) => e.includes("time budget reached"))).toBe(true);
+    } finally { vi.restoreAllMocks(); }
   });
 });
 

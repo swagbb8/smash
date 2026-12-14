@@ -9,6 +9,12 @@ import { beat } from "@/lib/ops/heartbeat";
 
 // Serverless hosts stop a request after about 26-30 s (Netlify) or 60-300 s (others), so a cron call only starts work
 // it can finish inside that window; interrupted jobs are recovered through their leases on the next call.
+// Jobs that can run for minutes (catalogue discovery, stock and price sync, recall feeds) do not fit a short HTTP
+// request: on Netlify they were killed mid-run and dead-lettered (Dec 8, and again Dec 13-14 because the host's
+// environment did not reveal it was serverless). So /api/cron never runs them unless CRON_LONG_JOBS=on (for a host
+// with long requests, such as Cloud Run with a 60-minute timeout). They run in the GitHub Actions "Catalogue import"
+// job and in the self-hosted worker (scripts/worker.ts), which do not go through this route.
+const LONG_JOBS: readonly JobName[] = ["discover", "sync", "recalls"];
 const CRON_BUDGET_MS = Number(process.env.CRON_BUDGET_MS) || (process.env.AWS_LAMBDA_FUNCTION_NAME || process.env.NETLIFY ? 20_000 : 240_000);
 
 export const maxDuration = 300;
@@ -32,7 +38,8 @@ async function handle(req: Request) {
   await beat("cron", { mode }).catch(() => {}); // "last cron hit" on the dashboard
   try {
     if (mode === "due") {
-      const out = await runDueJobs({ owner, trigger: "cron", budgetMs: CRON_BUDGET_MS });
+      const jobs = process.env.CRON_LONG_JOBS === "on" ? JOB_NAMES : JOB_NAMES.filter((j) => !LONG_JOBS.includes(j as JobName));
+      const out = await runDueJobs({ owner, trigger: "cron", budgetMs: CRON_BUDGET_MS, jobs: jobs as JobName[] });
       logger.info("cron cycle finished", { mode });
       return NextResponse.json({ ok: true, mode, out });
     }

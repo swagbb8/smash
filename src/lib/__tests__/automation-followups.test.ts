@@ -31,8 +31,16 @@ function pagedAdapter(total: number, code = "paged", calls = { n: 0 }): Supplier
   } as unknown as SupplierAdapter;
 }
 
+/** The rate budget is per clock minute; a test that crosses a minute boundary gets two budgets and fails at random
+ *  (CI hit 21:01:00 exactly). Start these tests at least 5 seconds before the next minute. */
+async function awayFromMinuteEdge() {
+  const ms = Date.now() % 60_000;
+  if (ms > 55_000) await new Promise((r) => setTimeout(r, 60_500 - ms));
+}
+
 describe("manual admin supplier operations use the rate budget and the cursor", () => {
   it("never exceeds the supplier budget and resumes from the cursor on the next click", async () => {
+    await awayFromMinuteEdge();
     const calls = { n: 0 };
     const a = pagedAdapter(120, "paged", calls);
     const adapters = new Map([["paged", a]]);
@@ -57,6 +65,7 @@ describe("manual admin supplier operations use the rate budget and the cursor", 
   });
 
   it("sync from the admin is budgeted too and leaves unchecked listings for later", async () => {
+    await awayFromMinuteEdge();
     const a = pagedAdapter(30);
     await importFromSupplier(db, a, { pageSize: 50 });
     const msg = await runSupplierOperation(db, new Map([["paged", a]]), "paged", "sync", { perMinute: 10, maxWaitMs: 0 });

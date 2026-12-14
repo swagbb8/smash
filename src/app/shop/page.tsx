@@ -4,7 +4,7 @@ import { queryProducts } from "@/lib/storefront/search";
 import { ProductCard } from "@/components/ProductCard";
 import { ShopFilters } from "@/components/ShopFilters";
 import { STOREFRONT_CATEGORIES } from "@/config/categories";
-import { departmentCovers } from "@/lib/storefront/department-covers";
+import { departmentCovers, isListedDepartment } from "@/lib/storefront/department-covers";
 import { priceLabel, readShopParams, shopHref, SORTS, toCents } from "@/lib/storefront/shop-params";
 
 type SP = Record<string, string | string[] | undefined>;
@@ -24,7 +24,7 @@ export default async function ShopPage({ searchParams }: { searchParams: Promise
     queryProducts({ q: p.q, category: p.category, sort: p.sort, page, minPrice: toCents(p.min), maxPrice: toCents(p.max) }),
     departmentCovers(STOREFRONT_CATEGORIES.map((c) => c.slug)).catch(() => null),
   ]);
-  const departments = covers && covers.size > 0 ? STOREFRONT_CATEGORIES.filter((c) => (covers.get(c.slug)?.count ?? 0) > 0) : [...STOREFRONT_CATEGORIES];
+  const departments = covers && covers.size > 0 ? STOREFRONT_CATEGORIES.filter((c) => isListedDepartment(covers.get(c.slug))) : [...STOREFRONT_CATEGORIES];
 
   const categoryName = STOREFRONT_CATEGORIES.find((c) => c.slug === p.category)?.name;
   const heading = p.q ? `“${p.q}”` : categoryName ?? "Shop everything";

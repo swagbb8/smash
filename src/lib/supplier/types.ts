@@ -151,6 +151,8 @@ export class SupplierError extends Error {
     message: string,
     public readonly supplier: string,
     public readonly retryable: boolean,
+    /** The supplier's own error code, when its API returns one (e.g. CJ 1602002 = product removed from shelves). */
+    public readonly supplierCode?: number,
   ) {
     super(message);
     this.name = "SupplierError";

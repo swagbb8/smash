@@ -11,7 +11,6 @@ import { PrismaClient } from "@prisma/client";
 import { buildSupplier } from "../src/lib/supplier/registry";
 import { buildAdapterFor } from "../src/lib/supplier/connections";
 import { importFromSupplier } from "../src/lib/automation/import";
-import { syncSupplierInventory } from "../src/lib/automation/sync";
 import { DISCOVERY_KEYWORDS } from "../src/lib/automation/discovery-keywords";
 import { CJ_CATEGORY_KEYWORDS } from "../src/lib/automation/cj-categories";
 import { oldestFirst } from "../src/lib/automation/keyword-order";
@@ -34,6 +33,8 @@ async function adapterFor(db: PrismaClient, code: string): Promise<SupplierAdapt
 // workspace that runs this as a fallback when the GitHub run cannot); everything else is identical.
 async function client(): Promise<PrismaClient> {
   if (process.env.NEON_WS !== "1") return new PrismaClient();
+  const shared = (globalThis as { prisma?: PrismaClient }).prisma; // set by scripts/lib/neon-ws-preload.cjs
+  if (shared) return shared;
   const { PrismaNeon } = await import("@prisma/adapter-neon");
   const { neonConfig } = await import("@neondatabase/serverless");
   neonConfig.webSocketConstructor = (await import("ws")).default;
@@ -44,6 +45,7 @@ async function main() {
   const db = await client();
   const budgetMs = Number(process.env.IMPORT_BUDGET_MIN ?? 150) * 60_000;
   const deadline = Date.now() + budgetMs;
+  const importDeadline = Date.now() + budgetMs * 0.75; // the last quarter is kept for stock/price sync and recalls
   if (process.env.SECRETS_KEY) {
     const applied = await applyStoredIntegrations(db).catch((e: Error) => { console.log("stored settings not loaded:", e.message); return []; });
     console.log(`stored settings loaded: ${applied.length}`);
@@ -60,8 +62,7 @@ async function main() {
     const adapter = await adapterFor(db, code);
     if (!adapter) { console.log(`${code}: no usable keys in this environment, skipped`); continue; }
     // Share the remaining time between the suppliers still to run; a tenth of each share refreshes stock and prices.
-    const share = Math.max(0, deadline - Date.now()) / (rows.length - i);
-    const supplierEnd = Date.now() + share;
+    const share = Math.max(0, importDeadline - Date.now()) / (rows.length - i);
     // CJ: every category, one more page each night, least recently visited first, so the whole catalogue gets covered.
     // CJ: walk its real category tree (one request for the tree); text keywords only fill in if the tree is unavailable.
     const tree = code === "cj" && adapter.categoryKeywords ? await adapter.categoryKeywords().catch(() => [] as string[]) : [];
@@ -80,8 +81,18 @@ async function main() {
     }).catch((e: Error) => ({ error: e.message }));
     if ("error" in r) console.log(JSON.stringify({ supplier: code, importError: r.error.slice(0, 300) }));
     else console.log(JSON.stringify({ supplier: code, scanned: r.scanned, published: r.published, excluded: r.excluded, held: r.held, merged: r.merged, errors: r.errors.length, firstError: r.errors[0]?.message?.slice(0, 200) }));
-    const s = await syncSupplierInventory(db, adapter, undefined, { deadline: supplierEnd }).catch((e: Error) => ({ error: e.message }));
-    console.log(JSON.stringify({ supplier: code, sync: s }));
+  }
+  // Stock and price sync and the recall feeds run here as managed jobs (same leases, retries and owner alerts as
+  // everywhere else), because they do not fit the web host's short cron requests.
+  const { runManagedJob } = await import("../src/lib/automation/scheduler");
+  const owner = `actions-${process.env.GITHUB_RUN_ID ?? "local"}`;
+  // IMPORT_JOBS picks which managed jobs run after the import (default both). Short local slices use IMPORT_JOBS=sync,
+  // because a full recall check takes about 9 minutes and would be cut off by the slice's own timeout.
+  const wanted = (process.env.IMPORT_JOBS ?? "sync,recalls").split(",").map((j) => j.trim()).filter((j): j is "sync" | "recalls" => j === "sync" || j === "recalls");
+  for (const job of wanted) {
+    const left = Math.max(60_000, deadline - Date.now());
+    const r = await runManagedJob(job, { owner, trigger: "worker", db, syncBudgetMs: Math.max(60_000, left - 30_000) }).catch((e: Error) => ({ error: e.message }));
+    console.log(JSON.stringify({ job, result: r }).slice(0, 400));
   }
   const total = await db.product.count({ where: { published: true } });
   console.log(`published products in the store: ${total}`);

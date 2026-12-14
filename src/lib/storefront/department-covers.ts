@@ -4,6 +4,13 @@ import { sellableProductSql } from "./visibility";
 
 export interface DepartmentCover { slug: string; image: string | null; count: number }
 
+/** A department needs this many sellable products before it gets a chip, menu entry or shop filter: one or two
+ *  products look like an empty aisle (toys had 1 on Dec 14). Its products stay findable through search. */
+export const MIN_LISTED_DEPARTMENT = 6;
+export function isListedDepartment(cover: DepartmentCover | undefined): boolean {
+  return (cover?.count ?? 0) >= MIN_LISTED_DEPARTMENT;
+}
+
 const TTL_MS = 10 * 60_000;
 
 // True when the product is sold by a real supplier (not the sandbox), so showcase spots prefer real photos.

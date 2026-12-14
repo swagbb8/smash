@@ -87,3 +87,13 @@ describe("verified purchaser reviews", () => {
     expect(stranger).toHaveLength(0);
   });
 });
+
+describe("department listing threshold", () => {
+  it("lists a department only once it has enough products to look stocked", async () => {
+    const { isListedDepartment, MIN_LISTED_DEPARTMENT } = await import("../storefront/department-covers");
+    expect(isListedDepartment(undefined)).toBe(false);
+    expect(isListedDepartment({ slug: "toys", image: null, count: 1 })).toBe(false);
+    expect(isListedDepartment({ slug: "toys", image: null, count: MIN_LISTED_DEPARTMENT - 1 })).toBe(false);
+    expect(isListedDepartment({ slug: "jewelry", image: null, count: MIN_LISTED_DEPARTMENT })).toBe(true);
+  });
+});
