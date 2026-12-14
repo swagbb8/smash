@@ -8,7 +8,7 @@ import { brand } from "@/config/brand";
 import { STOREFRONT_CATEGORIES } from "@/config/categories";
 import { db } from "@/lib/db";
 import { readVisitorId as visitorId } from "@/lib/visitor";
-import { departmentCovers } from "@/lib/storefront/department-covers";
+import { departmentCovers, isListedDepartment } from "@/lib/storefront/department-covers";
 import ServiceWorkerRegister from "@/components/ServiceWorkerRegister";
 import StoreChrome from "@/components/StoreChrome";
 import { TabBar } from "@/components/TabBar";
@@ -71,9 +71,9 @@ export default async function RootLayout({ children }: { children: React.ReactNo
   } catch {
     // Database unavailable: render the shell without cart count rather than failing the page.
   }
-  // Only departments that have something to sell get a chip; if the count is unavailable, show them all.
+  // Only departments with enough to sell get a chip (see MIN_LISTED_DEPARTMENT); if the count is unavailable, show them all.
   const covers = await departmentCovers(STOREFRONT_CATEGORIES.map((c) => c.slug)).catch(() => null);
-  const navDepartments = covers && covers.size > 0 ? STOREFRONT_CATEGORIES.filter((c) => (covers.get(c.slug)?.count ?? 0) > 0) : STOREFRONT_CATEGORIES;
+  const navDepartments = covers && covers.size > 0 ? STOREFRONT_CATEGORIES.filter((c) => isListedDepartment(covers.get(c.slug))) : STOREFRONT_CATEGORIES;
   const brandStyle = { ["--brand-primary" as string]: brand.colors.primary, ["--brand-accent" as string]: brand.colors.accent };
   return (
     <html lang="en" className={archivo.variable}>

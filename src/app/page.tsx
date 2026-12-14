@@ -7,7 +7,7 @@ import { readRecentSlugs } from "@/lib/storefront/recent-server";
 import { cardsForSlugs } from "@/lib/storefront/recommendations";
 import { FEEDS, feedPage, isFeed, type FeedKey } from "@/lib/storefront/home-feed";
 import { FeedMore } from "@/components/FeedMore";
-import { departmentCovers, showcaseSlugs, type DepartmentCover } from "@/lib/storefront/department-covers";
+import { departmentCovers, isListedDepartment, showcaseSlugs, type DepartmentCover } from "@/lib/storefront/department-covers";
 import { getPricingPolicy } from "@/lib/commerce/policy";
 import { getSupportPolicy } from "@/lib/support/policy";
 import { money } from "@/lib/format";
@@ -128,7 +128,7 @@ export default async function HomePage({ searchParams }: { searchParams: Promise
 
   const departments = STOREFRONT_CATEGORIES.flatMap((c) => {
     const cover = covers.get(c.slug);
-    return cover && cover.count > 0 ? [{ ...c, cover }] : [];
+    return cover && isListedDepartment(cover) ? [{ ...c, cover }] : [];
   });
   const total = departments.reduce((n, d) => n + d.cover.count, 0);
   const pile = showcase.filter((p) => p.image);
