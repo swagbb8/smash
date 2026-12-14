@@ -31,3 +31,11 @@ ecommerce-platforms.com (Gelato plans); smolder.substack.com (Gooten, Spreadconn
   shipping alone would erase the margin.
 - Better fit: drink accessories (shakers, can coolers, insulated cans/bottles) that ship light and need no food-safety
   approval. Drinks, foods and supplements stay held.
+
+## CJ terms that affect SMASH (checked 14 Dec 2026)
+| Term | CJ rule | SMASH today | Effect |
+| --- | --- | --- | --- |
+| Fees | No monthly fee; product + shipping paid per order | Cost and shipping priced into each listing | none |
+| Returns | Item must go back to CJ within 30 days of delivery, through a dispute marked "Order Returned" (cjdropshipping.com/article-details/173) | Returns accepted 45 days from the order date (Neon SupportPolicy), no restocking fee | A return late in SMASH's window can fall outside CJ's, so SMASH pays the refund itself. Option: 30 days from order date always fits inside CJ's window. Ash decides at the policy review. |
+| Quality / wrong item | Photos or video of the problem plus the buyer's complaint email (article-details/172 and /1428274659970912256) | Support claim form takes photos | Keep the customer's email and photos on every claim |
+| Late or lost (US) | CJ only accepts a late-order dispute 45 days after the parcel leaves its warehouse (article-details/120) | Late-delivery refunds can be issued sooner | SMASH may refund first and recover from CJ later |
