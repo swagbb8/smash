@@ -42,7 +42,7 @@ Evidence-based snapshot taken before further work. Nothing was deleted or rebuil
 
 ## 4. Catalogue
 
-- 6,919 products in the database. 5,252 are marked published, and of those about 5,030 are real CJ products that the storefront shows (sandbox products stay hidden).
+- 6,919 products in the database. 5,252 were marked published at audit time; the number a shopper can actually buy (published, compliance-cleared, with a live real-supplier listing) is lower: 4,687 on 14 Dec, the same figure the home page shows ("4,686 products across 10 departments"). Counts quoted as "live" in hourly notes include held and sandbox products, so the sellable count is the one to trust. By department (14 Dec): clothing 1,848, home 748, pet supplies 646, electronics 589, beauty 373, automotive 183, outdoors 134, fitness 98, tools 57, jewelry 10, toys 1.
 - Compliance: 838 products blocked by never-sell rules and 140 held for review. Foods, drinks and supplements are held; adult products are blocked; over-the-counter drugs are held.
 - Import: paginated and resumable (cursors in the database), deduplicated (one product, several supplier listings), with profit and delivery-time floors and a daily cap on new products.
 - Price safety: in the last sync, 64 price changes larger than 15% were held instead of applied.
