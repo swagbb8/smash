@@ -53,15 +53,20 @@ export async function syncSupplierInventory(
       take: batchSize,
     });
     if (listings.length === 0) break;
-    if ((await syncBatch(db, adapter, policy, listings, report, touch)) === false) break;
+    if ((await syncBatch(db, adapter, policy, listings, report, touch, opts.deadline)) === false) break;
   }
   return report;
 }
 
 type SyncListing = Prisma.SupplierListingGetPayload<{ include: { variants: { include: { variant: true } }; product: true } }>;
 
-async function syncBatch(db: PrismaClient, adapter: SupplierAdapter, policy: PricingPolicy, listings: SyncListing[], report: SyncReport, touch: () => Date): Promise<boolean> {
+async function syncBatch(db: PrismaClient, adapter: SupplierAdapter, policy: PricingPolicy, listings: SyncListing[], report: SyncReport, touch: () => Date, deadline?: number): Promise<boolean> {
   for (const l of listings) {
+    // Checked per listing, not per batch: one batch of 200 can outlast a short run's budget (a local slice was killed at its timeout).
+    if (deadline && Date.now() > deadline) {
+      report.errors.push("time budget reached; the next run continues the refresh");
+      return false;
+    }
     report.checked++;
     try {
       const detail = await adapter.getProduct(l.externalId);

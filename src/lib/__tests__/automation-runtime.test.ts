@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { PrismaClient } from "@prisma/client";
 import {
   acquireLease, backoffDelayMs, dueJobs, finishRun, heartbeat, JOB_POLICIES, policyFor, recoverStaleLeases,
@@ -361,6 +361,20 @@ describe("discovery cursor", () => {
     // Nothing changed at the supplier, so nothing counts as repriced (it used to count every sellable listing).
     expect(full.repriced).toBe(0);
     expect((full.unchanged ?? 0) + (full.held ?? 0) + full.unpublished).toBe(30);
+  });
+
+  it("sync stops inside a batch once its deadline passes, leaving the rest for the next run", async () => {
+    const a = pagedAdapter(30);
+    await importFromSupplier(db, a, { pageSize: 50 });
+    const deadline = Date.now() + 60_000;
+    let calls = 0;
+    const realNow = Date.now.bind(Date);
+    const slow = { ...a, code: a.code, getProduct: async (id: string) => { if (++calls === 5) vi.spyOn(Date, "now").mockImplementation(() => realNow() + 120_000); return a.getProduct(id); } } as typeof a;
+    try {
+      const r = await syncSupplierInventory(db, slow, undefined, { batchSize: 200, deadline });
+      expect(r.checked).toBe(5);
+      expect(r.errors.some((e) => e.includes("time budget reached"))).toBe(true);
+    } finally { vi.restoreAllMocks(); }
   });
 });
 
